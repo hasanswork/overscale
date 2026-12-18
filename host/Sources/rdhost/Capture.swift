@@ -15,6 +15,27 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     private(set) var height = 0
     private(set) var displayID: CGDirectDisplayID = 0
     private(set) var pxPerPoint: CGFloat = 1
+    private var config: SCStreamConfiguration?
+    private var nativeW = 0, nativeH = 0, pointsW = 1
+
+    private static func fit(_ w: Int, _ h: Int, _ maxWidth: Int) -> (Int, Int) {
+        let (fw, fh) = w > maxWidth ? (maxWidth, h * maxWidth / w) : (w, h)
+        return (fw & ~1, fh & ~1)
+    }
+
+    /// Changes the picture size while capturing (the window server scales on the GPU). Frames of the
+    /// old size may still arrive for a moment. Returns true when the size changed.
+    @discardableResult
+    func resize(maxWidth: Int) -> Bool {
+        let (w, h) = Capture.fit(nativeW, nativeH, maxWidth)
+        guard w != width || h != height, let s = stream, let c = config else { return false }
+        width = w; height = h
+        pxPerPoint = CGFloat(w) / CGFloat(pointsW)
+        c.width = w; c.height = h
+        s.updateConfiguration(c) { e in if let e { logLine("capture: resize failed: \(e.localizedDescription)") } }
+        logLine("capture: picture size now \(w)x\(h)")
+        return true
+    }
 
     func start(fps: Int, maxWidth: Int) async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -23,15 +44,11 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         displayID = display.displayID
         let mode = CGDisplayCopyDisplayMode(display.displayID)
-        var w = mode?.pixelWidth ?? display.width
-        var h = mode?.pixelHeight ?? display.height
-        if w > maxWidth {            // scaling is done by the window server on the GPU
-            h = h * maxWidth / w
-            w = maxWidth
-        }
-        width = w & ~1
-        pxPerPoint = CGFloat(w) / CGFloat(max(1, display.width))
-        height = h & ~1
+        nativeW = mode?.pixelWidth ?? display.width
+        nativeH = mode?.pixelHeight ?? display.height
+        pointsW = max(1, display.width)
+        (width, height) = Capture.fit(nativeW, nativeH, maxWidth)   // scaling is done by the window server on the GPU
+        pxPerPoint = CGFloat(width) / CGFloat(pointsW)
 
         let cfg = SCStreamConfiguration()
         cfg.width = width
@@ -50,6 +67,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
         try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         try await s.startCapture()
         stream = s
+        config = cfg
         logLine("capture: ScreenCaptureKit display \(display.displayID), \(width)x\(height), up to \(fps) fps, NV12")
     }
 

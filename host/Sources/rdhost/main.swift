@@ -8,8 +8,8 @@ setvbuf(stdout, nil, _IOLBF, 0)
 struct Config {
     var port: UInt16 = 47800
     var fps = 60
-    var startMbps = 12.0
-    var minMbps = 2.0
+    var startMbps = 1.5
+    var minMbps = 0.3
     var maxMbps = 30.0
     /// nil = automatic: HEVC when the controller can decode it in hardware, else H.264.
     var codec: Codec? = nil
@@ -93,6 +93,10 @@ final class Host {
     var targetBps: Int
     var targetFps: Int
     var minRtt: UInt32 = .max
+    var rttWindowMin: UInt32 = .max     // lowest delay in the last 20 s, so a slower new route is learned
+    var rttWindowAt: UInt64 = 0
+    var paceOwedUs = 0.0
+    var delayRun = 0                    // reports in a row with raised delay
     var lastDecrease: UInt64 = 0
     var lastIncrease: UInt64 = 0
     var benchStart: UInt64 = 0
@@ -223,6 +227,8 @@ final class Host {
         lock.lock()
         lastBuffer = pb
         guard ready, client != nil || cfg.bench > 0 else { lock.unlock(); return }
+        // Right after a size change the window server can still hand over a frame of the old size.
+        if CVPixelBufferGetWidth(pb) != capture.width { lock.unlock(); return }
         let wantFps = min(targetFps, userFps)
         if wantFps < cfg.fps, now - lastAccepted < UInt64(900_000 / wantFps) {
             lock.unlock(); stats.skippedFrame(); return
@@ -286,8 +292,13 @@ final class Host {
             let a = base + i * maxFragmentPayload
             w.d.append(data[a..<min(a + maxFragmentPayload, data.endIndex)])
             udp.send(sealer.seal(w.d), to: c)
-            // Pace big frames (keyframes) a little so they do not overflow buffers on the path.
-            if total > 48 && i % 24 == 23 { usleep(300) }
+            // Pace packets at four times the data rate: a big frame sent at full speed overflows
+            // small buffers on a slow link, and the loss then asks for an even bigger keyframe.
+            lock.lock()
+            let rate = Double(max(targetBps * 4, 4_000_000))
+            lock.unlock()
+            paceOwedUs += Double(w.d.count + 40) * 8 / rate * 1e6
+            if paceOwedUs > 2_000 { usleep(UInt32(paceOwedUs)); paceOwedUs = 0 }
         }
     }
 
@@ -338,6 +349,9 @@ final class Host {
             // Optional: what the controller can decode in hardware (bit 1 = HEVC). Older builds send nothing.
             let caps = r.u8()
             let want: Codec = cfg.codec ?? ((r.ok && caps & 2 != 0) ? .hevc : .h264)
+            // Optional: picture quality (1 quick response, 2 high quality). Older builds send nothing.
+            let q = Int(r.u8())
+            let mode = r.ok && (q == 1 || q == 2) ? q : 0
             lock.lock()
             let isNew = client == nil || nonce != clientNonce
             if isNew {
@@ -345,8 +359,10 @@ final class Host {
                 token = UInt64.random(in: 1...UInt64.max)
                 lastInputSeq = 0
                 minRtt = .max
-                targetBps = Int(cfg.startMbps * 1e6)
+                rttWindowMin = .max
+                rttWindowAt = now
                 targetFps = cfg.fps
+                if mode != 0 { setQuality(mode) } else { targetBps = Int(cfg.startMbps * 1e6) }
             }
             client = from
             lastHeard = now
@@ -356,9 +372,12 @@ final class Host {
             if isNew {
                 input.reset()
                 logLine("controller connected from \(addrString(from))")
-                if encoder.backend.codec != want {
+                // Quick response sends a smaller picture (at most 1280 wide): each frame is a third of
+                // the data, so it gets through a slow connection without piling up.
+                let resized = mode != 0 && capture.resize(maxWidth: mode == 1 ? 1280 : cfg.maxWidth)
+                if encoder.backend.codec != want || resized {
                     // HEVC is sharper at the same data rate on this Mac, but only some PCs decode it.
-                    logLine("encoder: this controller needs \(want.name), switching")
+                    logLine("encoder: \(want.name) at \(capture.width)x\(capture.height) for this controller")
                     lock.lock()
                     let bps = targetBps
                     lock.unlock()
@@ -407,15 +426,10 @@ final class Host {
             let mode = Int(r.u8())
             if r.ok, mode != quality, mode == 1 || mode == 2 {
                 lock.lock()
-                quality = mode
-                // Quick: little data per frame, so frames arrive sooner and survive a weak link.
-                // High: much more data per frame, so text and detail stay sharp, at the cost of delay on a slow link.
-                (minBps, maxBps) = mode == 1 ? (1_500_000, 8_000_000) : (6_000_000, 40_000_000)
-                targetBps = mode == 1 ? min(targetBps, 5_000_000) : max(targetBps, 20_000_000)
+                setQuality(mode)
                 let t = targetBps
                 lock.unlock()
                 encoder.setBitrate(t)
-                logLine("picture quality from the PC: \(mode == 1 ? "quick response" : "high quality"), \(t / 1_000_000) Mbps to start")
             }
         case Pkt.feedback:
             _ = r.u32()                       // last complete frame id
@@ -457,6 +471,16 @@ final class Host {
         }
     }
 
+    /// Data-rate range for a picture quality. Both start low and climb while the connection keeps
+    /// up, so a slow link never begins with a backlog. Call with `lock` held.
+    func setQuality(_ mode: Int) {
+        quality = mode
+        // Quick: small picture, little data per frame. High: full picture, sharp text when the link allows.
+        (minBps, maxBps) = mode == 1 ? (250_000, 6_000_000) : (500_000, 40_000_000)
+        targetBps = mode == 1 ? 1_000_000 : 1_500_000
+        logLine("picture quality from the PC: \(mode == 1 ? "quick response" : "high quality"), \(Double(targetBps) / 1e6) Mbps to start")
+    }
+
     /// Congestion response: back off quickly on loss, rising delay or a growing decoder queue;
     /// recover slowly. Responsiveness comes first: bitrate drops before frame rate does.
     func adapt(_ r: ClientReport, needKeyframe: Bool) {
@@ -464,19 +488,35 @@ final class Host {
         lock.lock()
         defer { lock.unlock() }
         if needKeyframe { needKey = true }
-        if r.rttUs > 0 { minRtt = min(minRtt, r.rttUs) }
-        let delayed = minRtt != .max && r.rttUs > minRtt * 2 + 25_000
+        if r.rttUs > 0 {
+            minRtt = min(minRtt, r.rttUs)
+            rttWindowMin = min(rttWindowMin, r.rttUs)
+            if now - rttWindowAt > 20_000_000 {
+                minRtt = rttWindowMin         // forget a fast route that is gone
+                rttWindowMin = .max
+                rttWindowAt = now
+            }
+        }
+        // Delay above the connection's own: data is waiting in a queue somewhere on the way.
+        let excess = minRtt != .max && r.rttUs > minRtt ? r.rttUs - minRtt : 0
+        // One big frame briefly adds delay on a slow link; only a lasting rise means too much data.
+        delayRun = excess > max(50_000, minRtt / 4) ? delayRun + 1 : 0
+        let delayed = delayRun >= 2
+        let backlog = excess > 200_000
         let congested = r.lossPct > 2 || delayed || r.queue > 3
         if congested {
-            if now - lastDecrease > 400_000 {
-                targetBps = max(minBps, Int(Double(targetBps) * (r.lossPct > 10 ? 0.6 : 0.8)))
+            if now - lastDecrease > 300_000 {
+                targetBps = max(minBps, Int(Double(targetBps) * (backlog || r.lossPct > 10 ? 0.5 : 0.8)))
                 lastDecrease = now
             }
-        } else if now - lastDecrease > 3_000_000, now - lastIncrease > 1_000_000 {
-            targetBps = min(maxBps, Int(Double(targetBps) * 1.08))
+        } else if now - lastDecrease > 3_000_000, now - lastIncrease > 1_000_000,
+                  Double(r.kbps) * 1000 > Double(targetBps) * 0.5 {
+            // Only climb while the picture really uses the rate: a still screen proves nothing about
+            // the connection, and a high unused target would flood it when the screen starts moving.
+            targetBps = min(maxBps, Int(Double(targetBps) * 1.12))
             lastIncrease = now
         }
-        if targetBps <= minBps * 12 / 10 && r.lossPct > 5 {
+        if targetBps <= minBps * 12 / 10 && (r.lossPct > 5 || backlog) {
             targetFps = max(15, cfg.fps / 2)
         } else if targetBps > minBps * 3 {
             targetFps = cfg.fps

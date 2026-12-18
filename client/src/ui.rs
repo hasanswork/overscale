@@ -34,6 +34,8 @@ fn current() -> Option<Arc<Ui>> {
     UI.read().unwrap().clone()
 }
 const WM_CURSOR_CHANGED: u32 = WM_APP + 1;
+/// From the keyboard hook: 1 = F11 (full screen), 2 = Ctrl+Alt+Shift+D (diagnostics).
+const WM_LOCAL_KEY: u32 = WM_APP + 2;
 
 /// Called from the network thread when a new pointer picture has arrived.
 pub fn cursor_changed(main: isize) {
@@ -219,6 +221,30 @@ unsafe extern "system" fn main_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             DragFinish(drop);
             LRESULT(0)
         }
+        WM_LOCAL_KEY => {
+            if wp.0 == 1 {
+                toggle_full(ui);
+            } else {
+                ui.shared.panel_on.fetch_xor(true, Relaxed);
+                place_panel(ui);
+            }
+            LRESULT(0)
+        }
+        WM_ACTIVATE => {
+            // Windows drops a keyboard hook that was ever slow to answer; put it back each time
+            // this window comes to the front, so the keys never start leaking to Windows.
+            if (wp.0 & 0xFFFF) != 0 {
+                let old = ui.hook.swap(0, Relaxed);
+                if old != 0 {
+                    let _ = UnhookWindowsHookEx(HHOOK(old as *mut c_void));
+                }
+                let inst = GetModuleHandleW(None).ok().map(|m| HINSTANCE(m.0));
+                if let Ok(nh) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(key_hook), inst, 0) {
+                    ui.hook.store(nh.0 as isize, Relaxed);
+                }
+            }
+            DefWindowProcW(h, msg, wp, lp)
+        }
         WM_SYSCHAR => LRESULT(0),
         WM_SYSCOMMAND if (wp.0 & 0xFFF0) == SC_KEYMENU as usize => LRESULT(0),
         WM_KILLFOCUS => {
@@ -282,6 +308,10 @@ unsafe extern "system" fn panel_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 
 /// Catches keys Windows would otherwise keep for itself (Win, Alt+Tab, Alt+Esc, Ctrl+Esc)
 /// while the video window is in front, and sends them to the Mac instead.
+/// While the Mac's screen window is in front, every key goes to the Mac and Windows sees none of
+/// them: Alt+Tab, the Windows key, Alt+F4, Ctrl+Esc and the rest act on the Mac only. F11 is kept
+/// here to leave or enter full screen (and Ctrl+Alt+Shift+D for the diagnostics). Windows does not
+/// let any program take Ctrl+Alt+Del or Win+L.
 unsafe extern "system" fn key_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
         if let Some(ui) = current() {
@@ -291,20 +321,29 @@ unsafe extern "system" fn key_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
                 let k = &*(lp.0 as *const KBDLLHOOKSTRUCT);
                 let vk = k.vkCode as i32;
                 let down = wp.0 as u32 == WM_KEYDOWN || wp.0 as u32 == WM_SYSKEYDOWN;
-                let alt = k.flags.0 & LLKHF_ALTDOWN.0 != 0;
-                let ctrl = GetAsyncKeyState(VK_CONTROL.0 as i32) < 0;
-                // Print Screen goes to the Mac (it takes a picture there) instead of Windows' own snipping tool.
-                let take = vk == VK_LWIN.0 as i32
-                    || vk == VK_SNAPSHOT.0 as i32
-                    || vk == VK_RWIN.0 as i32
-                    || (alt && (vk == VK_TAB.0 as i32 || vk == VK_ESCAPE.0 as i32))
-                    || (ctrl && vk == VK_ESCAPE.0 as i32);
-                // Releases of keys we forwarded must follow them, even if the modifier is already up.
-                let ours = ui.pressed.lock().unwrap().contains(&vk);
-                if take || (!down && ours && (vk == VK_TAB.0 as i32 || vk == VK_ESCAPE.0 as i32)) {
-                    key_event(ui, vk, down);
+                // Keys typed by programs (not the keyboard) are left alone.
+                if k.flags.0 & LLKHF_INJECTED.0 != 0 {
+                    return CallNextHookEx(None, code, wp, lp);
+                }
+                let first = down && !ui.pressed.lock().unwrap().contains(&vk);
+                if vk == VK_F11.0 as i32 {
+                    if first {
+                        ui.pressed.lock().unwrap().insert(vk);
+                        let _ = PostMessageW(Some(hwnd(main)), WM_LOCAL_KEY, WPARAM(1), LPARAM(0));
+                    } else if !down {
+                        ui.pressed.lock().unwrap().remove(&vk);
+                    }
                     return LRESULT(1);
                 }
+                let held = |k: VIRTUAL_KEY| GetAsyncKeyState(k.0 as i32) < 0;
+                if vk == 'D' as i32 && held(VK_CONTROL) && held(VK_MENU) && held(VK_SHIFT) {
+                    if first {
+                        let _ = PostMessageW(Some(hwnd(main)), WM_LOCAL_KEY, WPARAM(2), LPARAM(0));
+                    }
+                    return LRESULT(1);
+                }
+                key_event(ui, vk, down);
+                return LRESULT(1);
             }
         }
     }

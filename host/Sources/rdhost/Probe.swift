@@ -33,7 +33,7 @@ final class Probe {
     var iGot = 0, iLost = 0, iBytes = 0
     var iDec: [UInt64] = [], iE2e: [UInt64] = []
     var fpsPerSecond: [Double] = []
-    var secGot = 0
+    var secGot = 0, secBytes = 0
     var capOffsetSum: Int64 = 0
 
     init(target: String, password: String, seconds: Int) throws {
@@ -51,10 +51,42 @@ final class Probe {
 
     func run() {
         let nonce = UInt64.random(in: 1...UInt64.max)
+        // Test of a slow connection: RD_SIM_KBPS (link speed) and RD_SIM_DELAY_MS (delay one way).
+        // Packets wait in a 300 KB queue like a home router's, and are lost when it is full.
+        let env = ProcessInfo.processInfo.environment
+        let simBps = Double(env["RD_SIM_KBPS"] ?? "") .map { $0 * 1000 }
+        let simDelay = UInt64(env["RD_SIM_DELAY_MS"] ?? "0").map { $0 * 1000 } ?? 0
+        var simQueue: [(UInt64, Data)] = []
+        var linkFree: UInt64 = 0, queued = 0
+        let simLock = NSLock()
         let rx = Thread { [unowned self] in
-            while true { if let (d, _) = self.udp.recv() { self.handle(d) } }
+            while true {
+                guard let (d, _) = self.udp.recv() else { continue }
+                guard let bps = simBps else { self.handle(d); continue }
+                let now = nowMicros()
+                simLock.lock()
+                if queued + d.count > 300_000 { simLock.unlock(); continue }     // queue full: lost
+                linkFree = max(now, linkFree) + UInt64(Double(d.count + 40) * 8 / bps * 1e6)
+                simQueue.append((linkFree + simDelay, d)); queued += d.count
+                simLock.unlock()
+            }
         }
         rx.start()
+        if simBps != nil {
+            Thread { [unowned self] in
+                while true {
+                    let now = nowMicros()
+                    simLock.lock()
+                    var due: [Data] = []
+                    while let f = simQueue.first, f.0 <= now { due.append(f.1); simQueue.removeFirst(); queued -= f.1.count }
+                    simLock.unlock()
+                    due.forEach { self.handle($0) }
+                    usleep(500)
+                }
+            }.start()
+            print("simulated link: \(Int(simBps! / 1000)) kbps, \(simDelay / 1000) ms each way")
+        }
+        let quality = UInt8(env["RD_QUALITY"] ?? "0") ?? 0
         let start = nowMicros()
         var lastFeedback = start, lastPing: UInt64 = 0, lastSecond = start
         while nowMicros() - start < UInt64(seconds) * 1_000_000 {
@@ -64,6 +96,7 @@ final class Probe {
             lock.unlock()
             if tok == 0 {
                 var w = W(); w.u8(Pkt.hello); w.u16(protocolVersion); w.u64(nonce)
+                if quality != 0 { w.u8(3); w.u8(quality) }
                 udp.send(sealer.seal(w.d), to: server)
                 usleep(100_000)
                 continue
@@ -71,6 +104,7 @@ final class Probe {
             if now - lastPing > 250_000 {
                 lastPing = now
                 var w = W(); w.u8(Pkt.ping); w.u64(tok); w.u64(now)
+                if quality != 0 { w.u8(60); w.u8(quality) }
                 udp.send(sealer.seal(w.d), to: server)
             }
             if now - lastFeedback > 250_000 {
@@ -93,7 +127,12 @@ final class Probe {
             if now - lastSecond >= 1_000_000 {
                 lock.lock()
                 fpsPerSecond.append(Double(secGot) / (Double(now - lastSecond) / 1e6))
-                secGot = 0
+                if simBps != nil {
+                    let recent = e2eLat.suffix(max(1, secGot))
+                    print(String(format: "  second %2d: %2d frames, delay %4.0f ms, received %.2f Mbps", fpsPerSecond.count, secGot,
+                                 recent.isEmpty ? 0 : Double(recent.reduce(0, +)) / Double(recent.count) / 1000, Double(secBytes) * 8 / 1e6))
+                }
+                secGot = 0; secBytes = 0
                 lock.unlock()
                 lastSecond = now
             }
@@ -134,7 +173,7 @@ final class Probe {
             guard r.ok, total > 0, idx < total else { return }
             let payload = plain.subdata(in: (plain.startIndex + r.o)..<plain.endIndex)
             lock.lock()
-            iBytes += payload.count; totalBytes += payload.count
+            iBytes += payload.count; totalBytes += payload.count; secBytes += payload.count
             var p = partial[fid] ?? Partial(parts: Array(repeating: nil, count: total))
             if p.parts[idx] == nil { p.parts[idx] = payload; p.got += 1 }
             p.key = flags & 1 != 0; p.pts = pts; p.cap = cap; p.enc = enc

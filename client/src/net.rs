@@ -249,7 +249,7 @@ fn tx_loop(sock: UdpSocket, sealer: Arc<Sealer>, shared: Arc<Shared>, input: Rec
             if caps != 0 && now - last_hello > 200_000 {
                 last_hello = now;
                 let mut w = W::default();
-                w.u8(HELLO).u16(VERSION).u64(nonce).u8(caps as u8 & 0x7F);
+                w.u8(HELLO).u16(VERSION).u64(nonce).u8(caps as u8 & 0x7F).u8(shared.quality.load(Relaxed) as u8);
                 send(&w);
             }
             continue;
