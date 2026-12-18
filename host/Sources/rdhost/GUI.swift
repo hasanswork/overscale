@@ -22,6 +22,7 @@ final class HostModel: ObservableObject {
     @Published var hoverPower = false
     @Published var fileNote = ""
     @Published var filesReady = false
+    var lastReceived: URL?
     @Published var tailscale = Tailscale.Status()
     private var files: FileLink?
     private var ticks = 0
@@ -109,6 +110,9 @@ final class HostModel: ObservableObject {
             let link = FileLink(port: port, password: password)
             link.onNote = { [weak self, weak link] text in
                 DispatchQueue.main.async { if let self, self.files === link { self.fileNote = text } }
+            }
+            link.onReceived = { [weak self] url in
+                DispatchQueue.main.async { self?.lastReceived = url }
             }
             link.onReady = { [weak self, weak link] ready in
                 DispatchQueue.main.async { if let self, self.files === link { self.filesReady = ready } }
@@ -216,6 +220,17 @@ final class HostModel: ObservableObject {
             return
         }
         urls.forEach { f.send($0) }
+    }
+
+    /// Shows the folder where files from the PC are saved, with the newest one selected when known.
+    func openReceived() {
+        let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
+        if let last = lastReceived, FileManager.default.fileExists(atPath: last.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([last])
+        } else {
+            NSWorkspace.shared.open(dir)
+        }
     }
 
     func chooseFiles() {
@@ -401,22 +416,35 @@ struct HostView: View {
                 .animation(.linear(duration: 0.2), value: m.fps)
                 .accessibilityLabel("Frame rate")
 
-                if m.phase == .live {
-                    VStack(spacing: 6) {
-                        Button { m.chooseFiles() } label: {
-                            Label("Send a file to the PC", systemImage: "arrow.up.doc").font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(m.filesReady ? t.foreground : t.muted).padding(.horizontal, 18).frame(height: 36)
-                                .background(Capsule().fill(t.muted.opacity(0.12)))
-                        }
-                        .buttonStyle(.plain).disabled(!m.filesReady)
-                        .help("It goes to the PC's Downloads folder. You can also drop files on this window.")
-                        if !m.fileNote.isEmpty {
-                            Text(m.fileNote).font(.system(size: 12)).foregroundStyle(t.muted).lineLimit(1).truncationMode(.middle)
-                        }
-                    }
-                }
             }
             .padding(.horizontal, 32).frame(maxHeight: .infinity)
+
+            // Files: always shown, so it is clear where file transfer is and when it can be used.
+            tile("Files") {
+                HStack(spacing: 10) {
+                    Button { m.chooseFiles() } label: {
+                        Label("Send a file to the PC", systemImage: "arrow.up.doc").font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(m.filesReady ? .white : t.muted).padding(.horizontal, 16).frame(height: 44)
+                            .background(Capsule().fill(m.filesReady ? t.primary : t.muted.opacity(0.12)))
+                    }
+                    .buttonStyle(.plain).disabled(!m.filesReady)
+                    .help("It goes to the PC's Downloads folder. You can also drop files on this window.")
+                    Button { m.openReceived() } label: {
+                        Label("Received files", systemImage: "folder").font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(t.muted).padding(.horizontal, 16).frame(height: 44)
+                            .background(Capsule().fill(t.muted.opacity(0.12)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Files sent from the PC are saved in this Mac's Downloads folder.")
+                    Text(m.fileNote.isEmpty
+                         ? (m.filesReady ? "Ready. Choose a file, or drop files on this window."
+                                         : "Works while the PC is connected. Files from the PC land in Downloads.")
+                         : m.fileNote)
+                        .font(.system(size: 12)).foregroundStyle(t.muted).lineLimit(2).truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(.horizontal, 16).padding(.bottom, 12)
 
             // Tiles
             HStack(spacing: 12) {

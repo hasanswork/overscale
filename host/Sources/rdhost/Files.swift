@@ -53,6 +53,7 @@ final class FileLink {
     /// Last thing that happened, for the window. Called on any thread.
     var onNote: ((String) -> Void)?
     var onReady: ((Bool) -> Void)?
+    var onReceived: ((URL) -> Void)?
 
     init(port: UInt16, password: String) {
         self.port = port
@@ -206,6 +207,7 @@ final class FileLink {
                     handle = nil; path = nil
                     onNote?("Received \(p.lastPathComponent) from the PC. It is in Downloads.")
                     logLine("files: received \(p.path)")
+                    onReceived?(p)
                 }
             case 4:
                 if path != nil { discard(); onNote?("The PC stopped sending the file.") }
