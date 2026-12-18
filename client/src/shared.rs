@@ -85,6 +85,10 @@ pub struct Shared {
     pub clip_from_mac: AtomicU32,
     /// Set when the Mac's screen window comes to the front: share what is on the clipboard now.
     pub clip_push: AtomicBool,
+    /// Copied files or a picture are on their way to the Mac (the window title shows the progress).
+    pub clip_sending: AtomicBool,
+    /// Until this time (now_us) the window title shows the last clipboard message.
+    pub clip_shown: AtomicU64,
     /// File link and last clipboard event, for the diagnostics panel.
     pub clip_status: Mutex<String>,
     /// Frame rate asked of the Mac (0 = no limit).

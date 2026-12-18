@@ -713,6 +713,10 @@ func runCLI(_ cfgIn: Config) -> Never {
             return (Int((d?.timeIntervalSince1970 ?? 0) * 1000), try? String(contentsOfFile: src, encoding: .utf8))
         }
         link.clipWrite = { try? $0.write(toFile: dst, atomically: true, encoding: .utf8) }
+        link.clipWriteItems = { urls, picture in
+            let lines = urls.map { "\($0.path) \((try? Data(contentsOf: $0))?.count ?? -1)" }
+            return (try? ((picture ? "picture\n" : "files\n") + lines.joined(separator: "\n")).write(toFile: dir + "/mac_items.txt", atomically: true, encoding: .utf8)) != nil
+        }
     }
     link.onReady = { ready in
         // RD_TEST_SEND: a file to send as soon as the controller connects (used by the loopback test).

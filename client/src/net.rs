@@ -358,8 +358,15 @@ fn tx_loop(sock: UdpSocket, sealer: Arc<Sealer>, shared: Arc<Shared>, input: Rec
                 mbps: a.bytes as f64 * 8.0 / dt / 1e6,
                 delay_ms: ms(avg(a.e2e_us, a.e2e_n)),
             };
+            let copying = if shared.clip_sending.load(Relaxed) {
+                format!("   |   {}", shared.file_note.lock().unwrap())
+            } else if now_us() < shared.clip_shown.load(Relaxed) {
+                format!("   |   Clipboard: {}", shared.clip_status.lock().unwrap())
+            } else {
+                String::new()
+            };
             *shared.title.lock().unwrap() = format!(
-                "Overscale  {w}x{h}  {:.0} fps  {:.1} ms",
+                "Overscale  {w}x{h}  {:.0} fps  {:.1} ms{copying}",
                 a.rendered as f64 / dt,
                 ms(avg(a.e2e_us, a.e2e_n))
             );

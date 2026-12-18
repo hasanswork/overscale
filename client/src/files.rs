@@ -5,7 +5,9 @@
 //! Wire: client sends 16 random bytes, host answers 16 random bytes; then frames
 //! `u32 length | ciphertext | tag(16)` with a nonce that counts up from 0 in each direction.
 //! First byte of a frame: 1 begin (u64 size, name), 2 data, 3 end, 4 abort, 5 hello,
-//! 6 clipboard text (UTF-8, at most 1,000,000 bytes).
+//! 6 clipboard text (UTF-8, at most 1,000,000 bytes),
+//! 7 copied files or a picture follow (u8: 1 files, 2 picture) as ordinary begin/data/end files,
+//! 8 that was all of them: the Mac puts them on its clipboard.
 //!
 //! Clipboard: text copied on one computer is put on the other one's clipboard. Only text copied
 //! while connected is shared, never what was on the clipboard before.
@@ -31,6 +33,10 @@ const ABORT: u8 = 4;
 const HELLO: u8 = 5;
 const CLIP: u8 = 6;
 const CLIP_MAX: usize = 1_000_000;
+const CLIP_SET: u8 = 7;
+const CLIP_SET_END: u8 = 8;
+/// Copied files above this total are not sent by copy and paste (the launcher's Send a file has no limit).
+const CLIP_FILES_MAX: u64 = 300 << 20;
 
 struct Cipher {
     c: ChaCha20Poly1305,
@@ -207,6 +213,53 @@ fn send_file(s: &mut TcpStream, tx: &mut Cipher, shared: &Shared, path: &Path) -
     Ok(())
 }
 
+/// Copied files or a copied picture: sent to the Mac, which puts them on its clipboard.
+fn send_copied(s: &mut TcpStream, tx: &mut Cipher, shared: &Shared, item: crate::clip::Item) -> io::Result<()> {
+    use crate::clip::Item;
+    let say = |t: String| {
+        log(&format!("clipboard: {t}"));
+        *shared.clip_status.lock().unwrap() = t;
+        shared.clip_shown.store(now_us() + 6_000_000, Relaxed);
+    };
+    let (kind, paths, what) = match item {
+        Item::Text(_) => return Ok(()),
+        Item::Picture(bytes, ext) => {
+            let p = std::env::temp_dir().join(format!("Copied picture.{ext}"));
+            std::fs::write(&p, &bytes)?;
+            (2u8, vec![p], "the picture".to_string())
+        }
+        Item::Files(all) => {
+            let files: Vec<PathBuf> = all.iter().filter(|p| p.is_file()).cloned().collect();
+            let folders = all.len() - files.len();
+            if files.is_empty() {
+                say("folders cannot be copied across; zip the folder and copy the zip".into());
+                return Ok(());
+            }
+            let total: u64 = files.iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum();
+            if total > CLIP_FILES_MAX {
+                say(format!("the copied files are {} MB, too large for copy and paste; use Send a file", total >> 20));
+                return Ok(());
+            }
+            let n = files.len();
+            let what = if n == 1 { "1 file".to_string() } else { format!("{n} files") };
+            (1u8, files, if folders > 0 { format!("{what} (folders left out)") } else { what })
+        }
+    };
+    shared.clip_sending.store(true, Relaxed);
+    tx.write(s, &[CLIP_SET, kind])?;
+    for p in &paths {
+        send_file(s, tx, shared, p)?;
+    }
+    tx.write(s, &[CLIP_SET_END])?;
+    shared.clip_sending.store(false, Relaxed);
+    if kind == 2 {
+        let _ = std::fs::remove_file(&paths[0]);
+    }
+    note(shared, format!("Copied {what} to the Mac. Paste there."));
+    say(format!("{what} ready to paste on the Mac"));
+    Ok(())
+}
+
 fn connect(addr: SocketAddr, password: &str) -> io::Result<(TcpStream, Cipher, Cipher)> {
     let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(5))?;
     s.set_nodelay(true)?;
@@ -276,11 +329,28 @@ pub fn start(addr: SocketAddr, password: &str, shared: Arc<Shared>) {
                 if (n != clip_seq || push) && n != clip_sent && n != shared.clip_from_mac.load(Relaxed) {
                     clip_seq = n;
                     clip_sent = n;
-                    let read = crate::clip::read();
-                    if read.is_none() {
-                        *shared.clip_status.lock().unwrap() = "the copied item is not text".into();
-                    }
-                    if let Some(text) = read {
+                    let item = crate::clip::read_item();
+                    let text = match item {
+                        Some(crate::clip::Item::Text(t)) => Some(t),
+                        Some(other) => {
+                            // Files and pictures can be large: they go only when the Mac's screen
+                            // window comes to the front, which is when a paste there can follow.
+                            if !push {
+                                clip_sent = 0;
+                                *shared.clip_status.lock().unwrap() = "copied files or picture wait until the Mac's screen is in front".into();
+                            } else if let Err(e) = send_copied(&mut s, &mut tx, &shared, other) {
+                                *shared.clip_status.lock().unwrap() = format!("sending stopped: {e}");
+                                shared.clip_sending.store(false, Relaxed);
+                                break;
+                            }
+                            None
+                        }
+                        None => {
+                            *shared.clip_status.lock().unwrap() = "the copied item cannot be shared".into();
+                            None
+                        }
+                    };
+                    if let Some(text) = text {
                         if !text.is_empty() {
                             if text.len() > CLIP_MAX {
                                 note(&shared, "The copied text is too long to share with the Mac.".into());

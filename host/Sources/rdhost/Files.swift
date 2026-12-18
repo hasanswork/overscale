@@ -9,7 +9,9 @@ import AppKit
 // Wire: the PC sends 16 random bytes, the Mac answers 16 random bytes; then frames
 // `u32 length | ciphertext | tag(16)` with a nonce that counts up from 0 in each direction.
 // First byte of a frame: 1 begin (u64 size, name), 2 data, 3 end, 4 abort, 5 hello,
-// 6 clipboard text (UTF-8, at most 1,000,000 bytes).
+// 6 clipboard text (UTF-8, at most 1,000,000 bytes),
+// 7 copied files or a picture follow (u8: 1 files, 2 picture) as ordinary begin/data/end files,
+// 8 that was all of them: put them on this Mac's clipboard.
 //
 // Clipboard: text copied on one computer is put on the other one's clipboard. Only text copied
 // while connected is shared, never what was on the clipboard before, and never items a password
@@ -77,6 +79,22 @@ final class FileLink {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(text, forType: .string)
+    }
+    /// Puts files copied on the PC (or one picture file, `picture` true) on this Mac's clipboard.
+    var clipWriteItems: ([URL], Bool) -> Bool = { urls, picture in
+        let pb = NSPasteboard.general
+        if picture {
+            guard let u = urls.first, let image = NSImage(contentsOf: u), image.isValid else { return false }
+            pb.clearContents()
+            return pb.writeObjects([image])
+        }
+        pb.clearContents()
+        return pb.writeObjects(urls.map { $0 as NSURL })
+    }
+    /// Where files copied on the PC wait to be pasted. Emptied for every new copy.
+    static func clipFolder() -> URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return base.appendingPathComponent("Overscale/Copied from the PC")
     }
     private var clipOn = true
     private var clipSeen = 0
@@ -207,6 +225,7 @@ final class FileLink {
         var handle: FileHandle?
         var path: URL?
         var size: UInt64 = 0, got: UInt64 = 0
+        var copied: (picture: Bool, urls: [URL])?      // between frames 7 and 8
         func discard() {
             try? handle?.close()
             if let p = path { try? FileManager.default.removeItem(at: p) }
@@ -220,7 +239,12 @@ final class FileLink {
                 size = body.prefix(8).withUnsafeBytes { UInt64(littleEndian: $0.loadUnaligned(as: UInt64.self)) }
                 got = 0
                 let name = String(decoding: body.dropFirst(8), as: UTF8.self)
-                let url = FileLink.freeName(name)
+                var url = FileLink.freeName(name)
+                if copied != nil {
+                    var clean = (name as NSString).lastPathComponent.replacingOccurrences(of: ":", with: "-")
+                    if clean.isEmpty || clean == "." || clean == ".." { clean = "file" }
+                    url = FileLink.clipFolder().appendingPathComponent(clean)
+                }
                 if FileManager.default.createFile(atPath: url.path, contents: nil), let h = try? FileHandle(forWritingTo: url) {
                     handle = h; path = url
                 } else {
@@ -241,12 +265,38 @@ final class FileLink {
                 if let p = path {
                     try? handle?.close()
                     handle = nil; path = nil
+                    if copied != nil { copied!.urls.append(p); break }
                     onNote?("Received \(p.lastPathComponent) from the PC. It is in Downloads.")
                     logLine("files: received \(p.path)")
                     onReceived?(p)
                 }
             case 4:
                 if path != nil { discard(); onNote?("The PC stopped sending the file.") }
+            case 7 where body.count >= 1:
+                discard()
+                let dir = FileLink.clipFolder()
+                try? FileManager.default.removeItem(at: dir)
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                copied = (body.first == 2, [])
+            case 8:
+                guard let set = copied else { break }
+                copied = nil
+                lock.lock()
+                let on = clipOn
+                var ok = false
+                if on, !set.urls.isEmpty {
+                    ok = clipWriteItems(set.urls, set.picture)
+                    clipSeen = clipRead().0
+                }
+                lock.unlock()
+                let what = set.picture ? "A picture" : (set.urls.count == 1 ? set.urls[0].lastPathComponent : "\(set.urls.count) files")
+                if ok {
+                    onNote?("\(what) copied on the PC: ready to paste here.")
+                    logLine("clipboard: \(set.picture ? "picture" : "\(set.urls.count) file(s)") from the PC")
+                } else if on {
+                    onNote?("Could not put what was copied on the PC on the clipboard.")
+                    logLine("clipboard: could not take \(set.urls.count) item(s) from the PC")
+                }
             case 6:
                 let text = String(decoding: body, as: UTF8.self).replacingOccurrences(of: "\r\n", with: "\n")
                 lock.lock()
