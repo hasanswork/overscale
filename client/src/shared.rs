@@ -81,7 +81,12 @@ pub struct Shared {
     pub file_ready: AtomicBool,
     pub file_note: Mutex<String>,
     /// The last clipboard text that came from the Mac, so it is not sent straight back.
-    pub clip_remote: Mutex<String>,
+    /// The clipboard change number of text that came from the Mac (not to be sent back).
+    pub clip_from_mac: AtomicU32,
+    /// Set when the Mac's screen window comes to the front: share what is on the clipboard now.
+    pub clip_push: AtomicBool,
+    /// File link and last clipboard event, for the diagnostics panel.
+    pub clip_status: Mutex<String>,
     /// Frame rate asked of the Mac (0 = no limit).
     pub fps_cap: AtomicU32,
     /// Picture size asked of the Mac: 1 = 1280 × 720, 2 = 1600 × 900, 3 = 1920 × 1080.

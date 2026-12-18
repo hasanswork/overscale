@@ -87,6 +87,11 @@ final class Host {
     var frameId: UInt32 = 0
     var needKey = true
     var inflight = 0
+    /// After a big screen change (a new window, an app switch): until this time, send fewer frames
+    /// so each one gets several times the data and the picture clears in a few sharp steps.
+    var boostUntil: UInt64 = 0
+    var frameBytesAvg = 0.0
+    static let boostFps = 10
     var lastAccepted: UInt64 = 0
     var lastBuffer: CVPixelBuffer?
     // adaptive state
@@ -230,7 +235,7 @@ final class Host {
         guard ready, client != nil || cfg.bench > 0 else { lock.unlock(); return }
         // Right after a size change the window server can still hand over a frame of the old size.
         if CVPixelBufferGetWidth(pb) != capture.width { lock.unlock(); return }
-        let wantFps = min(targetFps, userFps)
+        let wantFps = now < boostUntil ? min(targetFps, userFps, Host.boostFps) : min(targetFps, userFps)
         if wantFps < cfg.fps, now - lastAccepted < UInt64(900_000 / wantFps) {
             lock.unlock(); stats.skippedFrame(); return
         }
@@ -261,9 +266,24 @@ final class Host {
             let c = self.client
             // Frame numbers count frames actually sent, so a frame the encoder skipped leaves no gap.
             var fid: UInt32 = 0
-            if data != nil {
+            if let data {
                 self.frameId &+= 1
                 fid = self.frameId
+                // A frame far above both the recent average and its share of the rate: the screen
+                // changed all at once. A link with room to spare sends that in a frame or two anyway.
+                let bytes = Double(data.count), t = nowMicros()
+                let share = Double(self.targetBps) / 8 / Double(max(self.targetFps, 1))
+                let wholeScreen = Double(self.capture.width * self.capture.height) * 0.1 / 8
+                if t > self.boostUntil + 1_000_000, self.frameBytesAvg > 0, bytes > self.frameBytesAvg * 4, bytes > share * 1.5,
+                   Double(self.targetBps) / 8 * 0.066 < wholeScreen {
+                    self.boostUntil = t + 1_200_000
+                    logLine("big screen change (\(data.count / 1000) KB frame): fewer, sharper frames for a moment")
+                    self.encoder.setFps(min(self.targetFps, Host.boostFps))
+                    // Afterwards continue at the half rate if the link cannot keep full-rate frames sharp;
+                    // adapt() goes back up once the picture settles.
+                    if share * 8 < Double(self.capture.width * self.capture.height) * 0.03 { self.fullRateSharp = false }
+                }
+                self.frameBytesAvg = self.frameBytesAvg == 0 ? bytes : self.frameBytesAvg * 0.9 + bytes * 0.1
             } else if !dropped || key {
                 self.needKey = true      // a real failure, or the skipped frame was the keyframe asked for
             }
@@ -532,7 +552,7 @@ final class Host {
         let perFrame = Double(targetBps) / Double(cfg.fps)
         let needed = Double(capture.width * capture.height) * 0.03
         let used = Double(r.kbps) * 1000 / Double(max(targetBps, 1))
-        if perFrame >= needed || used < 0.4 { fullRateSharp = true }
+        if perFrame >= needed || (used < 0.4 && now > boostUntil + 500_000) { fullRateSharp = true }
         else if perFrame < needed * 0.75 && used > 0.7 { fullRateSharp = false }
         let half = max(15, cfg.fps / 2)
         let fps = !fullRateSharp || (targetBps <= minBps * 12 / 10 && (r.lossPct > 5 || backlog)) ? half : cfg.fps
@@ -541,7 +561,7 @@ final class Host {
             targetFps = fps
         }
         encoder.setBitrate(targetBps)
-        encoder.setFps(targetFps)
+        encoder.setFps(now < boostUntil ? min(targetFps, Host.boostFps) : targetFps)
     }
 
     // MARK: diagnostics

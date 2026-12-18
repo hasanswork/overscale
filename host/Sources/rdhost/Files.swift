@@ -80,7 +80,6 @@ final class FileLink {
     }
     private var clipOn = true
     private var clipSeen = 0
-    private var clipRemote = ""
     private var clipTimer: DispatchSourceTimer?
     private let clipQueue = DispatchQueue(label: "files.clipboard")
     static let clipMax = 1_000_000
@@ -252,10 +251,13 @@ final class FileLink {
                 let text = String(decoding: body, as: UTF8.self).replacingOccurrences(of: "\r\n", with: "\n")
                 lock.lock()
                 let on = clipOn
-                if on { clipRemote = text }
+                if on {
+                    // Written and noted under the lock, so the watcher never takes it for a new copy here.
+                    clipWrite(text)
+                    clipSeen = clipRead().0
+                }
                 lock.unlock()
                 if on {
-                    clipWrite(text)
                     logLine("clipboard: text from the PC (\(body.count) bytes)")
                 }
             default: break
@@ -289,14 +291,13 @@ final class FileLink {
 
     /// Every 0.3 s: if something new was copied on this Mac while the PC is connected, give it to the PC.
     private func clipTick() {
-        let (n, text) = clipRead()
         lock.lock()
+        let (n, text) = clipRead()
         let changed = n != clipSeen
         clipSeen = n        // also while not connected, so an old copy is never sent later
         let ready = fd >= 0 && clipOn
-        let remote = clipRemote
         lock.unlock()
-        guard changed, ready, let text, !text.isEmpty, text != remote else { return }
+        guard changed, ready, let text, !text.isEmpty else { return }
         let data = Data(text.utf8)
         guard data.count <= FileLink.clipMax else { onNote?("The copied text is too long to share with the PC."); return }
         sendQueue.async { [weak self] in

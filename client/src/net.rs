@@ -315,7 +315,7 @@ fn tx_loop(sock: UdpSocket, sealer: Arc<Sealer>, shared: Arc<Shared>, input: Rec
                 _ => "not available".to_string(),
             };
             let text = format!(
-                "RemoteDesk diagnostics   (Ctrl+Alt+Shift+D hides this)\n\
+                "Overscale diagnostics   (Ctrl+Alt+Shift+D hides this)\n\
                  Stream      {w}x{h}  {codec}   {mbps:.1} Mbps\n\
                  FPS         received {rfps:.0}   shown {sfps:.0}   skipped {skip}   lost {lost} ({loss:.1}%)\n\
                  Host        hand-over {cap:+.1} ms vs display time   encode {enc:.1} ms\n\
@@ -326,6 +326,7 @@ fn tx_loop(sock: UdpSocket, sealer: Arc<Sealer>, shared: Arc<Shared>, input: Rec
                  This PC     CPU {cpu:.0}%   memory {mem:.0} MB   GPU {gpu}\n\
                  Decoder     {decoder}\n\
                  Scaling     {scaler}\n\
+                 Clipboard   {clip}\n\
                  Renderer    {renderer}\n\
                  GPU         {gpuname}",
                 codec = if shared.codec.load(Relaxed) == 1 { "HEVC" } else { "H.264" },
@@ -348,6 +349,7 @@ fn tx_loop(sock: UdpSocket, sealer: Arc<Sealer>, shared: Arc<Shared>, input: Rec
                 mem = sys.mem_mb,
                 decoder = shared.decoder.lock().unwrap(),
                 scaler = shared.scaler.lock().unwrap(),
+                clip = shared.clip_status.lock().unwrap(),
                 renderer = shared.renderer.lock().unwrap(),
                 gpuname = shared.gpu.lock().unwrap(),
             );
@@ -357,7 +359,7 @@ fn tx_loop(sock: UdpSocket, sealer: Arc<Sealer>, shared: Arc<Shared>, input: Rec
                 delay_ms: ms(avg(a.e2e_us, a.e2e_n)),
             };
             *shared.title.lock().unwrap() = format!(
-                "RemoteDesk  {w}x{h}  {:.0} fps  {:.1} ms",
+                "Overscale  {w}x{h}  {:.0} fps  {:.1} ms",
                 a.rendered as f64 / dt,
                 ms(avg(a.e2e_us, a.e2e_n))
             );

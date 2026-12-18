@@ -148,8 +148,9 @@ fn receive_loop(mut s: TcpStream, mut rx: Cipher, shared: Arc<Shared>, alive: Ar
             }
             Some(CLIP) => {
                 let text = String::from_utf8_lossy(&f[1..]).replace("\r\n", "\n");
-                *shared.clip_remote.lock().unwrap() = text.clone();
-                crate::clip::write(&text);
+                let seq = crate::clip::write(&text);
+                shared.clip_from_mac.store(seq, Relaxed);
+                *shared.clip_status.lock().unwrap() = format!("got {} characters from the Mac", text.chars().count());
                 log(&format!("clipboard: text from the Mac ({} bytes)", text.len()));
             }
             Some(ABORT) => {
@@ -239,11 +240,13 @@ pub fn start(addr: SocketAddr, password: &str, shared: Arc<Shared>) {
                 Ok(v) => v,
                 Err(e) => {
                     log(&format!("file link: {e}"));
+                    *shared.clip_status.lock().unwrap() = format!("no link to the Mac ({e})");
                     std::thread::sleep(Duration::from_secs(3));
                     continue;
                 }
             };
             log("file link: ready");
+            *shared.clip_status.lock().unwrap() = "ready".into();
             let alive = Arc::new(AtomicBool::new(true));
             if let Ok(reader) = s.try_clone() {
                 let (sh, al) = (shared.clone(), alive.clone());
@@ -252,7 +255,10 @@ pub fn start(addr: SocketAddr, password: &str, shared: Arc<Shared>) {
                 continue;
             }
             shared.file_ready.store(true, Relaxed);
-            let mut clip_seq = crate::clip::seq(); // what is on the clipboard now stays here
+            // What is on the clipboard now is shared only when the Mac's screen window next comes
+            // to the front (you are about to paste there), not just because the link came up.
+            let mut clip_seq = crate::clip::seq();
+            let mut clip_sent = 0u32;
             while alive.load(Relaxed) && !shared.quit.load(Relaxed) {
                 match rx_files.recv_timeout(Duration::from_millis(300)) {
                     Ok(path) => {
@@ -266,11 +272,16 @@ pub fn start(addr: SocketAddr, password: &str, shared: Arc<Shared>) {
                 }
                 // Something new was copied on this PC: give it to the Mac.
                 let n = crate::clip::seq();
-                if n != clip_seq {
+                let push = shared.clip_push.swap(false, Relaxed);
+                if (n != clip_seq || push) && n != clip_sent && n != shared.clip_from_mac.load(Relaxed) {
                     clip_seq = n;
-                    if let Some(text) = crate::clip::read() {
-                        let from_mac = *shared.clip_remote.lock().unwrap() == text;
-                        if !text.is_empty() && !from_mac {
+                    clip_sent = n;
+                    let read = crate::clip::read();
+                    if read.is_none() {
+                        *shared.clip_status.lock().unwrap() = "the copied item is not text".into();
+                    }
+                    if let Some(text) = read {
+                        if !text.is_empty() {
                             if text.len() > CLIP_MAX {
                                 note(&shared, "The copied text is too long to share with the Mac.".into());
                             } else {
@@ -279,6 +290,7 @@ pub fn start(addr: SocketAddr, password: &str, shared: Arc<Shared>) {
                                 if tx.write(&mut s, &frame).is_err() {
                                     break;
                                 }
+                                *shared.clip_status.lock().unwrap() = format!("sent {} characters to the Mac", text.chars().count());
                                 log(&format!("clipboard: text to the Mac ({} bytes)", text.len()));
                             }
                         }
@@ -286,6 +298,7 @@ pub fn start(addr: SocketAddr, password: &str, shared: Arc<Shared>) {
                 }
             }
             shared.file_ready.store(false, Relaxed);
+            *shared.clip_status.lock().unwrap() = "link to the Mac closed, reconnecting".into();
             let _ = s.shutdown(Shutdown::Both);
         }
         shared.file_ready.store(false, Relaxed);

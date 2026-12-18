@@ -234,6 +234,7 @@ unsafe extern "system" fn main_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             // Windows drops a keyboard hook that was ever slow to answer; put it back each time
             // this window comes to the front, so the keys never start leaking to Windows.
             if (wp.0 & 0xFFFF) != 0 {
+                ui.shared.clip_push.store(true, Relaxed);
                 let old = ui.hook.swap(0, Relaxed);
                 if old != 0 {
                     let _ = UnhookWindowsHookEx(HHOOK(old as *mut c_void));
