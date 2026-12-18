@@ -1,8 +1,53 @@
-# Overscale: macOS host + Windows controller
+# Overscale
 
-2026-12-18. Your Mac's screen, mouse and keyboard on a Windows PC, over your own network or Tailscale. Hardware video encode on the Mac (ScreenCaptureKit + VideoToolbox), hardware decode on the PC (Media Foundation + Direct3D 11), encrypted UDP in between. Formerly "RemoteDesk"; some internal names (`rdhost`, `rdclient`, bundle id `local.remotedesk.host`) keep the old name.
+Control a Mac from a Windows PC. The Mac's screen, mouse and keyboard appear in a window on the PC, over your own network or [Tailscale](https://tailscale.com).
 
-## What is in the apps
+[![Latest release](https://img.shields.io/github/v/release/hasanswork/overscale)](https://github.com/hasanswork/overscale/releases/latest)
+![Host: macOS](https://img.shields.io/badge/host-macOS-lightgrey)
+![Controller: Windows](https://img.shields.io/badge/controller-Windows%2010%2F11-blue)
+
+| On the Mac | On the PC |
+|---|---|
+| ![Overscale Host on the Mac, a PC connected](docs/screenshots/mac-connected.png) | ![Overscale on Windows, connected to the Mac](docs/screenshots/windows-connected.png) |
+| ![Overscale Host waiting for a PC](docs/screenshots/mac-waiting.png) | ![Overscale on Windows before connecting](docs/screenshots/windows-start.png) |
+
+The addresses and password in the pictures are made up.
+
+## Download
+
+Get both files from the [latest release](https://github.com/hasanswork/overscale/releases/latest):
+
+- **Mac (the computer you control):** `Overscale_Host.dmg`
+- **Windows (the computer you sit at):** `Overscale_Setup.exe`
+
+Neither is signed with a paid certificate. On Windows, SmartScreen warns on first run: choose "More info", then "Run anyway". On the Mac, right-click the app and choose Open the first time.
+
+## Quick start
+
+1. **Mac:** open `Overscale_Host.dmg`, drag the app to Applications and open it. Allow Screen Recording (to show the screen) and Accessibility (to take mouse and keyboard) when macOS asks.
+2. **Mac:** press the big button. The window shows the Mac's address and a password.
+3. **Windows:** run `Overscale_Setup.exe`, type the address and the password, and press Connect. The Mac's screen opens in its own window.
+4. Next time, click the saved Mac in the launcher: one click connects.
+
+Both computers must be able to reach each other: on the same network, or both signed in to the same Tailscale account. There is no relay server.
+
+## What it does
+
+- **Hardware video both ways:** the Mac encodes with its video chip (HEVC, or H.264 when the PC cannot decode HEVC in hardware), the PC decodes and draws on its graphics card.
+- **Follows the connection:** the data rate and frame rate (30 or 60) adjust by themselves, so a slow link stays responsive instead of falling behind.
+- **Windows keys work on the Mac:** Ctrl+C/V/Z, Alt+Tab, Alt+F4, Home/End and more do the Mac equivalent. While the Mac's window is in front, every key goes to the Mac.
+- **Clipboard:** text both ways; files and pictures copied on the PC paste on the Mac.
+- **File transfer** both ways, encrypted like the picture.
+- **Encrypted:** every packet is sealed with ChaCha20-Poly1305, with keys made from the password.
+- **Runs by itself:** both apps can start at login; the Windows app stays in the tray.
+- **F11** for full screen, **Ctrl+Alt+Shift+D** for a diagnostics panel.
+
+## Requirements
+
+- **Mac:** macOS 14 or later. Built and tested on Apple silicon.
+- **PC:** Windows 10 or 11, 64-bit, with the WebView2 runtime (part of Windows 11; Windows 10 gets it with Microsoft Edge).
+
+## The apps in detail
 
 - **Mac, `Overscale Host.app`:** one Start/Stop button, a fixed password (changes only with the refresh button), Ctrl-as-Command switch, open-at-login switch (sharing then starts by itself), Tailscale status, send a file to the PC. Closing the window keeps sharing; Quit stops it.
 - **Windows, `Overscale_Setup.exe`:** installs for the current user (Start menu, optional desktop shortcut, optional start with Windows, listed under Installed apps for removal). The app has a launcher (address, password, Connect), the Mac's screen in its own window, full screen (button or F11), send a file (button or drop on the Mac's screen), Tailscale status, remembered password (Windows DPAPI). Closing the launcher keeps it in the tray.
@@ -18,11 +63,12 @@
 - **File transfer:** a TCP connection on the same port as the video, so it follows the same route (Tailscale when the video uses it). Keys come from the password plus fresh random numbers per connection. Files land in the other side's Downloads folder. Single files only; zip a folder first.
 - **Tailscale status:** read from the local `tailscale status --json`: off, on, and for the connected peer "direct" or "relayed".
 
-## Checked, and not checked
+## Tested, and not tested
 
-- Checked on the Mac: host video loopback (60 fps, no loss), file transfer both ways against the Windows code built natively (checksums equal, wrong password rejected), Mac window on screen, permissions survive a rebuild.
-- The first Windows build ran against the Mac over Tailscale. **Everything added after it (launcher, installer, tray, pointer, full screen, file transfer on Windows, Tailscale status) compiles but has not been run on Windows.**
-- The Mac app is signed with a local self-signed certificate so macOS keeps Screen Recording and Accessibility across rebuilds. The Windows .exe is unsigned: SmartScreen will warn on first run.
+- In daily use between one Mac mini and one Windows laptop over Tailscale: picture, mouse, keyboard, text clipboard, file transfer, full screen, tray, auto-start.
+- The Mac side has automated loopback tests against the Windows protocol code built natively (video, file transfer, clipboard, simulated slow links).
+- Not tested yet: copying files and pictures from the real Windows clipboard, seeing and unlocking the Mac's lock screen from the PC, AMD graphics cards, more than one Mac display.
+- The Mac app is signed with a local self-signed certificate; the Windows .exe is unsigned.
 - Protocol version 2: builds older than this do not connect.
 
 ## Layout
@@ -105,7 +151,7 @@ ScreenCaptureKit hands a frame over about 11 ms **before** the display time it i
 
 Interop check: the controller's Rust protocol code, built natively on the Mac, connected to the host over loopback and received 356 frames in 6 s; the host decoded its feedback and input packets correctly.
 
-Not measured yet: a real network, Windows decode and render, input-to-display latency, glass-to-glass latency, and the comparison with RustDesk. These need the controller running on PC199. Software can time up to the Present call; true glass-to-glass needs a camera filming both screens.
+Not measured yet: a real network, Windows decode and render, input-to-display latency, glass-to-glass latency, and the comparison with RustDesk. These need the controller running on a Windows PC. Software can time up to the Present call; true glass-to-glass needs a camera filming both screens.
 
 ## Wire protocol v2
 

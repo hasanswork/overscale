@@ -32,7 +32,23 @@ final class HostModel: ObservableObject {
     private var timer: Timer?
     let port: UInt16 = 47800
 
+    /// OVERSCALE_DEMO=waiting|live: the window with made-up values and nothing running, for
+    /// screenshots that show no real address or password.
+    static let demo = ProcessInfo.processInfo.environment["OVERSCALE_DEMO"]
+
     init() {
+        if let demo = HostModel.demo {
+            password = "k7m2xq9rwh4t"
+            ctrlIsCommand = true
+            addresses = ["100.64.0.10"]
+            controlAllowed = true
+            openAtLogin = true
+            filesReady = demo == "live"
+            tailscale = Tailscale.Status(text: demo == "live" ? "Tailscale · direct" : "Tailscale on · 100.64.0.10", state: 1)
+            phase = demo == "live" ? .live : .waiting
+            if demo == "live" { fps = 58; mbps = 3.2; delayMs = 42; controller = "100.64.0.22" }
+            return
+        }
         let d = UserDefaults.standard
         let saved = d.string(forKey: "password") ?? ""
         let pw = saved.isEmpty ? randomPassword() : saved
@@ -338,7 +354,7 @@ struct HostView: View {
                 Spacer().frame(width: 62)          // room for the macOS window buttons
                 LogoMark(t: t)
                 Text("Overscale").font(.system(size: 16, weight: .heavy))
-                Text("Host 1.0").font(.system(size: 11, weight: .medium)).foregroundStyle(t.muted).padding(.top, 2)
+                Text("Host 1.3").font(.system(size: 11, weight: .medium)).foregroundStyle(t.muted).padding(.top, 2)
                 Spacer()
                 let tsColor = m.tailscale.state == 1 ? t.on : (m.tailscale.state == 2 ? t.wait : t.muted)
                 HStack(spacing: 7) {
@@ -554,7 +570,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        if model.openAtLogin { model.start() }      // set up to run by itself: start sharing right away
+        if model.openAtLogin, HostModel.demo == nil { model.start() }      // set up to run by itself: start sharing right away
 
         let menu = NSMenu()
         let appItem = NSMenuItem()

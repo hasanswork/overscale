@@ -108,7 +108,7 @@ enum LogFile {
     private static let lock = NSLock()
     private static var written = 0
     private static let handle: FileHandle? = {
-        guard Bundle.main.bundleIdentifier != nil else { return nil }
+        guard Bundle.main.bundleIdentifier != nil, ProcessInfo.processInfo.environment["OVERSCALE_DEMO"] == nil else { return nil }
         let dir = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Logs/Overscale")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent("host.log")
