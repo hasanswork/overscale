@@ -275,11 +275,11 @@ fn main() {
                         }
                     }
                     "quality" => {
-                        cfg.quality = if parts.next() == Some("2") { 2 } else { 1 };
+                        cfg.quality = match parts.next() { Some("2") => 2, Some("3") => 3, _ => 1 };
                         settings::save(&cfg);
                         if let Some(s) = &session {
                             s.shared.quality.store(cfg.quality, Relaxed);
-                            // The picture size changes with the quality: connect again to get it.
+                            // A new picture size needs a new start of the stream: connect again to get it.
                             if s.shared.token.load(Relaxed) != 0 {
                                 s.shared.rehello.store(true, Relaxed);
                             }

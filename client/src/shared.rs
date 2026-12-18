@@ -82,7 +82,7 @@ pub struct Shared {
     pub clip_remote: Mutex<String>,
     /// Frame rate asked of the Mac (0 = no limit).
     pub fps_cap: AtomicU32,
-    /// Picture quality asked of the Mac: 1 = quick response, 2 = high quality.
+    /// Picture size asked of the Mac: 1 = 960 × 540, 2 = 1440 × 810, 3 = 1920 × 1080.
     pub quality: AtomicU32,
     /// What this PC can decode, sent to the Mac when connecting. 0 = not known yet; otherwise
     /// 0x80 | bit 0 H.264 | bit 1 HEVC in hardware.

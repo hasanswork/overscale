@@ -97,6 +97,7 @@ final class Host {
     var rttWindowAt: UInt64 = 0
     var paceOwedUs = 0.0
     var delayRun = 0                    // reports in a row with raised delay
+    var fullRateSharp = true            // frames get enough data to stay sharp at the full rate
     var lastDecrease: UInt64 = 0
     var lastIncrease: UInt64 = 0
     var benchStart: UInt64 = 0
@@ -349,9 +350,9 @@ final class Host {
             // Optional: what the controller can decode in hardware (bit 1 = HEVC). Older builds send nothing.
             let caps = r.u8()
             let want: Codec = cfg.codec ?? ((r.ok && caps & 2 != 0) ? .hevc : .h264)
-            // Optional: picture quality (1 quick response, 2 high quality). Older builds send nothing.
+            // Optional: picture size chosen on the PC (1 = 960 wide, 2 = 1440, 3 = 1920). Older builds send nothing.
             let q = Int(r.u8())
-            let mode = r.ok && (q == 1 || q == 2) ? q : 0
+            let mode = r.ok && (1...3).contains(q) ? q : 0
             lock.lock()
             let isNew = client == nil || nonce != clientNonce
             if isNew {
@@ -372,9 +373,8 @@ final class Host {
             if isNew {
                 input.reset()
                 logLine("controller connected from \(addrString(from))")
-                // Quick response sends a smaller picture (at most 1280 wide): each frame is a third of
-                // the data, so it gets through a slow connection without piling up.
-                let resized = mode != 0 && capture.resize(maxWidth: mode == 1 ? 1280 : cfg.maxWidth)
+                // A smaller picture needs less data for each frame, so it stays sharp and quick on a slow link.
+                let resized = mode != 0 && capture.resize(maxWidth: Host.sizes[mode - 1])
                 if encoder.backend.codec != want || resized {
                     // HEVC is sharper at the same data rate on this Mac, but only some PCs decode it.
                     logLine("encoder: \(want.name) at \(capture.width)x\(capture.height) for this controller")
@@ -422,9 +422,9 @@ final class Host {
                 if cap != userFps { userFps = cap; logLine("frame rate limit from the PC: \(cap) fps") }
                 lock.unlock()
             }
-            // Optional: picture quality chosen on the PC. 1 = quick response, 2 = high quality.
+            // Optional: picture size chosen on the PC (1, 2, 3; see Host.sizes).
             let mode = Int(r.u8())
-            if r.ok, mode != quality, mode == 1 || mode == 2 {
+            if r.ok, mode != quality, (1...3).contains(mode) {
                 lock.lock()
                 setQuality(mode)
                 let t = targetBps
@@ -471,14 +471,18 @@ final class Host {
         }
     }
 
-    /// Data-rate range for a picture quality. Both start low and climb while the connection keeps
+    /// Picture widths the PC can choose: 960 × 540, 1440 × 810, 1920 × 1080 (never above the screen's own).
+    static let sizes = [960, 1440, 1920]
+
+    /// Data-rate range for a picture size. All start low and climb while the connection keeps
     /// up, so a slow link never begins with a backlog. Call with `lock` held.
     func setQuality(_ mode: Int) {
         quality = mode
-        // Quick: small picture, little data per frame. High: full picture, sharp text when the link allows.
-        (minBps, maxBps) = mode == 1 ? (250_000, 6_000_000) : (500_000, 40_000_000)
-        targetBps = mode == 1 ? 1_000_000 : 1_500_000
-        logLine("picture quality from the PC: \(mode == 1 ? "quick response" : "high quality"), \(Double(targetBps) / 1e6) Mbps to start")
+        let ranges = [(200_000, 5_000_000, 800_000), (350_000, 12_000_000, 1_200_000), (500_000, 40_000_000, 1_500_000)]
+        let (lo, hi, start) = ranges[mode - 1]
+        (minBps, maxBps) = (lo, hi)
+        targetBps = start
+        logLine("picture size from the PC: \(Host.sizes[mode - 1]) wide, \(Double(targetBps) / 1e6) Mbps to start")
     }
 
     /// Congestion response: back off quickly on loss, rising delay or a growing decoder queue;
@@ -509,6 +513,11 @@ final class Host {
                 targetBps = max(minBps, Int(Double(targetBps) * (backlog || r.lossPct > 10 ? 0.5 : 0.8)))
                 lastDecrease = now
             }
+        } else if excess < 10_000, r.lossPct == 0, now - lastDecrease > 2_000_000, now - lastIncrease > 500_000,
+                  Double(r.kbps) * 1000 > Double(targetBps) * 0.7 {
+            // The picture uses the whole rate and the delay has not moved at all: room to spare, climb quickly.
+            targetBps = min(maxBps, Int(Double(targetBps) * 1.25))
+            lastIncrease = now
         } else if now - lastDecrease > 3_000_000, now - lastIncrease > 1_000_000,
                   Double(r.kbps) * 1000 > Double(targetBps) * 0.5 {
             // Only climb while the picture really uses the rate: a still screen proves nothing about
@@ -516,10 +525,20 @@ final class Host {
             targetBps = min(maxBps, Int(Double(targetBps) * 1.12))
             lastIncrease = now
         }
-        if targetBps <= minBps * 12 / 10 && (r.lossPct > 5 || backlog) {
-            targetFps = max(15, cfg.fps / 2)
-        } else if targetBps > minBps * 3 {
-            targetFps = cfg.fps
+        // Each frame needs enough data to stay sharp (about 0.03 bits a pixel). When the link
+        // cannot give that at the full frame rate and the picture really needs it (the encoder is
+        // using most of the rate), send half as many frames, each twice as sharp. Go back up once
+        // the rate allows, or the picture gets simpler (with margins, so it does not flip back and forth).
+        let perFrame = Double(targetBps) / Double(cfg.fps)
+        let needed = Double(capture.width * capture.height) * 0.03
+        let used = Double(r.kbps) * 1000 / Double(max(targetBps, 1))
+        if perFrame >= needed || used < 0.4 { fullRateSharp = true }
+        else if perFrame < needed * 0.75 && used > 0.7 { fullRateSharp = false }
+        let half = max(15, cfg.fps / 2)
+        let fps = !fullRateSharp || (targetBps <= minBps * 12 / 10 && (r.lossPct > 5 || backlog)) ? half : cfg.fps
+        if fps != targetFps {
+            logLine("frame rate: \(fps) a second (\(String(format: "%.1f", Double(targetBps) / 1e6)) Mbps for \(capture.width)x\(capture.height))")
+            targetFps = fps
         }
         encoder.setBitrate(targetBps)
         encoder.setFps(targetFps)

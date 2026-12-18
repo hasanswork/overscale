@@ -89,6 +89,9 @@
   .tile.wide { grid-column: span 4; }
   .tile.narrow { grid-column: span 2; }
   .tile.mid { grid-column: span 4; }
+  .tile.pic { grid-column: span 3; }
+  .tile.size { grid-column: span 5; }
+  .tile.size .seg button { font-size: 12px; }
   .saved { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 560px; }
   .chip { display: inline-flex; align-items: center; height: 32px; border-radius: 999px; font-size: 13px; font-weight: 600;
     color: var(--fg); background: color-mix(in srgb, var(--primary) 16%, transparent); overflow: hidden; }
@@ -163,7 +166,7 @@
   </main>
 
   <footer>
-    <div class="tile wide"><div class="tile-label" id="picture-label">Picture</div><div class="value" id="picture">Not connected</div></div>
+    <div class="tile pic"><div class="tile-label" id="picture-label">Picture</div><div class="value" id="picture">Not connected</div></div>
     <div class="tile narrow"><div class="tile-label">Delay</div><div class="value" id="delay">–</div></div>
     <div class="tile narrow"><div class="tile-label">Frame rate</div>
       <div class="seg" role="group" aria-label="Frame rate" title="60 is smoothest. 30 uses about half the data and helps on a slow connection.">
@@ -171,10 +174,11 @@
         <button id="fps-60" data-fps="60">60</button>
       </div>
     </div>
-    <div class="tile wide"><div class="tile-label">Picture quality</div>
-      <div class="seg" role="group" aria-label="Picture quality">
-        <button id="q-1" data-q="1" title="Less data for each frame, so the Mac reacts sooner. Best on a slow or distant connection.">Quick response</button>
-        <button id="q-2" data-q="2" title="More data for each frame, so text and detail are sharper. Needs a fast connection.">High quality</button>
+    <div class="tile size"><div class="tile-label">Picture size</div>
+      <div class="seg" role="group" aria-label="Picture size">
+        <button id="q-1" data-q="1" title="Smallest picture: each frame gets the most data, so it stays clear and quick on a slow connection.">960×540</button>
+        <button id="q-2" data-q="2" title="Middle size: sharper text, needs a faster connection.">1440×810</button>
+        <button id="q-3" data-q="3" title="The Mac's full screen: sharpest when still, soft while moving on a slow connection.">1920×1080</button>
       </div>
     </div>
     <div class="tile"><div class="tile-label">Numbers on screen</div>
@@ -237,7 +241,7 @@
     const lit = live ? Math.round(Math.min(s.fps || 0, 60) / 60 * BARS) : 0;
     [...$('meter').children].forEach((b, i) => b.classList.toggle('lit', i < lit));
     $('meter').classList.toggle('idle', !live);
-    $('picture').textContent = live ? `${s.w}×${s.h} · ${Math.round(s.fps)} fps · ${s.mbps.toFixed(1)} Mb` : 'Not connected';
+    $('picture').textContent = live ? `${Math.round(s.fps)} fps · ${s.mbps.toFixed(1)} Mbps` : 'Not connected';
     $('picture').classList.toggle('has', live);
     $('picture-label').textContent = live && s.codec ? 'Picture · ' + s.codec : 'Picture';
     $('delay').textContent = live && s.delay > 0 ? `${Math.round(s.delay)} ms` : '–';
@@ -253,7 +257,7 @@
     $('autostart').classList.toggle('on', autostart);
     $('autostart').setAttribute('aria-pressed', autostart);
     $('autostart-text').textContent = autostart ? 'On' : 'Off';
-    for (const [id, on] of [['fps-30', fps === 30], ['fps-60', fps === 60], ['q-1', quality === 1], ['q-2', quality === 2]]) {
+    for (const [id, on] of [['fps-30', fps === 30], ['fps-60', fps === 60], ['q-1', quality === 1], ['q-2', quality === 2], ['q-3', quality === 3]]) {
       $(id).classList.toggle('on', on);
       $(id).setAttribute('aria-pressed', on);
     }
@@ -287,7 +291,7 @@
     overlay = !!s.overlay;
     autostart = !!s.autostart;
     fps = s.fps === 30 ? 30 : 60;
-    quality = s.quality === 2 ? 2 : 1;
+    quality = [1, 2, 3].includes(s.quality) ? s.quality : 1;
     renderOverlay(); renderSaved(); hint();
     (saved.includes(s.host) ? $('power') : (s.host ? $('pass') : $('host'))).focus();
   };

@@ -13,7 +13,7 @@ pub struct Settings {
     pub overlay: bool,
     /// Frame rate asked of the Mac: 60 or 30.
     pub fps: u32,
-    /// Picture: 1 = quick response, 2 = high quality.
+    /// Picture size asked of the Mac: 1 = 960 × 540, 2 = 1440 × 810, 3 = 1920 × 1080.
     pub quality: u32,
     /// Saved Macs for one-click connect: (address, password), most recent first.
     pub macs: Vec<(String, String)>,
@@ -93,7 +93,7 @@ pub fn load() -> Settings {
             "host" => s.host = v.to_string(),
             "overlay" => s.overlay = v == "1",
             "fps" => s.fps = if v == "30" { 30 } else { 60 },
-            "quality" => s.quality = if v == "2" { 2 } else { 1 },
+            "quality" => s.quality = match v { "2" => 2, "3" => 3, _ => 1 },
             "password" => s.password = unprotect(v).unwrap_or_default(),
             "mac" => {
                 if let Some((host, pass)) = v.split_once('\t') {
