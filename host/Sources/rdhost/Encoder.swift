@@ -120,6 +120,11 @@ final class Encoder {
         }
     }
 
+    /// Ends this encoder. Frames already handed to it still finish.
+    func close() {
+        if let s = session { VTCompressionSessionInvalidate(s); session = nil }
+    }
+
     func setBitrate(_ bps: Int) {
         guard bps != bitrate, let s = session else { return }
         bitrate = bps

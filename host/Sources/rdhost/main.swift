@@ -11,7 +11,8 @@ struct Config {
     var startMbps = 12.0
     var minMbps = 2.0
     var maxMbps = 30.0
-    var codec = Codec.h264
+    /// nil = automatic: HEVC when the controller can decode it in hardware, else H.264.
+    var codec: Codec? = nil
     var password = ""
     var bench = 0            // seconds; capture+encode with no controller, then print a summary
     var maxWidth = 2560
@@ -33,7 +34,7 @@ func parseArgs() -> Config {
         case "--mbps": c.startMbps = Double(val()) ?? c.startMbps
         case "--min-mbps": c.minMbps = Double(val()) ?? c.minMbps
         case "--max-mbps": c.maxMbps = Double(val()) ?? c.maxMbps
-        case "--codec": c.codec = val().lowercased() == "hevc" ? .hevc : .h264
+        case "--codec": let v = val().lowercased(); c.codec = v == "hevc" ? .hevc : (v == "h264" ? .h264 : nil)
         case "--password": c.password = val()
         case "--bench": c.bench = Int(val()) ?? 10
         case "--max-width": c.maxWidth = Int(val()) ?? c.maxWidth
@@ -49,7 +50,7 @@ func parseArgs() -> Config {
               --password X     shared password (default: a random one is printed)
               --fps N          capture rate (default 60)
               --mbps N         starting bitrate (default 12); --min-mbps / --max-mbps set the adaptive range
-              --codec h264|hevc
+              --codec auto|h264|hevc   (default auto: HEVC when the PC can decode it in hardware)
               --max-width N    scale down wider displays on the GPU (default 2560)
               --keep-ctrl      do not map Windows Ctrl to macOS Command
               --bench SECS     measure capture + encode with no controller, then exit
@@ -125,7 +126,7 @@ final class Host {
         capture.onStop = { [weak self] e in self?.fail("Screen capture stopped: \(e.localizedDescription)") }
         try await capture.start(fps: cfg.fps, maxWidth: cfg.maxWidth)
         input.setDisplay(capture.displayID)
-        encoder = try Encoder(width: capture.width, height: capture.height, preferred: cfg.codec,
+        encoder = try Encoder(width: capture.width, height: capture.height, preferred: cfg.codec ?? .hevc,
                               fps: cfg.fps, bitrate: targetBps)
         benchStart = nowMicros()
         markReady()
@@ -240,11 +241,16 @@ final class Host {
 
     func submit(_ pb: CVPixelBuffer, pts: CMTime, ptsUs: UInt64, capLat: Int64, key: Bool) {
         let t0 = nowMicros()
-        encoder.encode(pb, pts: pts, forceKey: key) { [weak self] data, isKey, dropped in
+        lock.lock()
+        let enc: Encoder = encoder
+        lock.unlock()
+        enc.encode(pb, pts: pts, forceKey: key) { [weak self] data, isKey, dropped in
             guard let self else { return }
             let encLat = nowMicros() - t0
             self.lock.lock()
             self.inflight -= 1
+            // The encoder was swapped for another codec while this frame was in it: do not send it.
+            if enc !== self.encoder { self.lock.unlock(); return }
             let c = self.client
             // Frame numbers count frames actually sent, so a frame the encoder skipped leaves no gap.
             var fid: UInt32 = 0
@@ -329,6 +335,9 @@ final class Host {
             let ver = r.u16()
             let nonce = r.u64()
             guard r.ok, ver == protocolVersion else { return }
+            // Optional: what the controller can decode in hardware (bit 1 = HEVC). Older builds send nothing.
+            let caps = r.u8()
+            let want: Codec = cfg.codec ?? ((r.ok && caps & 2 != 0) ? .hevc : .h264)
             lock.lock()
             let isNew = client == nil || nonce != clientNonce
             if isNew {
@@ -347,6 +356,21 @@ final class Host {
             if isNew {
                 input.reset()
                 logLine("controller connected from \(addrString(from))")
+                if encoder.backend.codec != want {
+                    // HEVC is sharper at the same data rate on this Mac, but only some PCs decode it.
+                    logLine("encoder: this controller needs \(want.name), switching")
+                    lock.lock()
+                    let bps = targetBps
+                    lock.unlock()
+                    if let fresh = try? Encoder(width: capture.width, height: capture.height, preferred: want, fps: cfg.fps, bitrate: bps) {
+                        lock.lock()
+                        let old = encoder
+                        encoder = fresh
+                        needKey = true
+                        lock.unlock()
+                        old?.close()
+                    }
+                }
                 if !InputInjector.trusted(prompt: false) {
                     logLine("WARNING: Accessibility permission is missing, mouse and keyboard will not work")
                 }

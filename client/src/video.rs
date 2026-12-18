@@ -285,6 +285,23 @@ unsafe fn friendly_name(act: &IMFActivate) -> String {
     }
 }
 
+/// True when Windows has a decoder for this video format installed.
+unsafe fn decoder_installed(subtype: windows::core::GUID) -> bool {
+    let input = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: subtype };
+    let mut list: *mut Option<IMFActivate> = std::ptr::null_mut();
+    let mut count = 0u32;
+    if MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER, Some(&input), None, &mut list, &mut count).is_err() {
+        return false;
+    }
+    for i in 0..count as usize {
+        drop((*list.add(i)).take());
+    }
+    if !list.is_null() {
+        CoTaskMemFree(Some(list as *const c_void));
+    }
+    count > 0
+}
+
 impl Decoder {
     /// `manager` = Some: hardware decode on the D3D11 device. None: software decode.
     unsafe fn new(codec: u8, w: u32, h: u32, manager: Option<&IMFDXGIDeviceManager>) -> Result<Self> {
@@ -445,6 +462,11 @@ unsafe fn run(hwnd: isize, shared: &Shared, rx: Receiver<Frame>) -> Result<()> {
     MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
     let mut r = Renderer::new(HWND(hwnd as *mut c_void), shared)?;
     let info = gpu::detect(&r.device);
+    // Tell the Mac what this PC decodes in hardware: it sends HEVC (sharper at the same data rate)
+    // only when the GPU and an installed decoder both support it, otherwise H.264.
+    let hevc = info.hevc && decoder_installed(MFVideoFormat_HEVC);
+    log(&format!("decoder: hardware HEVC {}", if hevc { "available, asking the Mac for HEVC" } else { "not available, asking the Mac for H.264" }));
+    shared.caps.store(0x81 | if hevc { 2 } else { 0 }, Relaxed);
     *shared.gpu.lock().unwrap() = info.summary.clone();
 
     let mut token = 0u32;
@@ -483,6 +505,9 @@ unsafe fn run(hwnd: isize, shared: &Shared, rx: Receiver<Frame>) -> Result<()> {
         let behind = shared.queue_depth.fetch_sub(1, Relaxed) - 1;
 
         let s = shared.session.load(Relaxed);
+        if s == session && decoder.is_none() && shared.codec.load(Relaxed) == 1 {
+            continue; // waiting for the Mac to switch to H.264
+        }
         if s != session || decoder.is_none() {
             session = s;
             vw = shared.width.load(Relaxed);
@@ -495,6 +520,14 @@ unsafe fn run(hwnd: isize, shared: &Shared, rx: Receiver<Frame>) -> Result<()> {
                 log("decoder: this GPU reports no hardware profile for the codec, trying anyway");
             }
             let mut made = if allow_hw { Decoder::new(codec, vw, vh, Some(&manager)).ok() } else { None };
+            if made.is_none() && codec == 1 {
+                // No hardware HEVC here after all: ask the Mac for H.264 instead of decoding HEVC on the CPU.
+                log("decoder: hardware HEVC is not usable on this PC, asking the Mac for H.264");
+                shared.caps.store(0x81, Relaxed);
+                shared.rehello.store(true, Relaxed);
+                decoder = None;
+                continue;
+            }
             if made.is_none() {
                 made = Some(Decoder::new(codec, vw, vh, None)?);
             }

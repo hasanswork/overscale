@@ -8,5 +8,8 @@ US=$(printf '\037')
 export CARGO_ENCODED_RUSTFLAGS="-C${US}target-feature=+crt-static${US}--remap-path-prefix=$HOME=/build${US}--remap-path-prefix=$ROOT=/overscale"
 cargo xwin build --release --target x86_64-pc-windows-msvc
 mkdir -p ../dist
-cp target/x86_64-pc-windows-msvc/release/rdclient.exe "../dist/$(date +%F)_Overscale_Setup.exe"
-echo "built ../dist/$(date +%F)_Overscale_Setup.exe"
+OUT="../dist/$(date +%F)_Overscale_Setup.exe"
+N=2
+while [ -e "$OUT" ]; do OUT="../dist/$(date +%F)_Overscale_Setup_v$N.exe"; N=$((N + 1)); done   # never overwrite an earlier build
+cp target/x86_64-pc-windows-msvc/release/rdclient.exe "$OUT"
+echo "built $OUT"

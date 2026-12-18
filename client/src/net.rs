@@ -236,11 +236,20 @@ fn tx_loop(sock: UdpSocket, sealer: Arc<Sealer>, shared: Arc<Shared>, input: Rec
         let now = now_us();
         let token = shared.token.load(Relaxed);
 
+        // The video thread found it cannot decode what the Mac sends: connect again with new abilities.
+        if shared.rehello.swap(false, Relaxed) {
+            shared.token.store(0, Relaxed);
+            let _ = getrandom::getrandom(&mut nonce_bytes);
+            nonce = u64::from_le_bytes(nonce_bytes) | 1;
+            events.clear();
+            continue;
+        }
         if token == 0 {
-            if now - last_hello > 200_000 {
+            let caps = shared.caps.load(Relaxed);
+            if caps != 0 && now - last_hello > 200_000 {
                 last_hello = now;
                 let mut w = W::default();
-                w.u8(HELLO).u16(VERSION).u64(nonce);
+                w.u8(HELLO).u16(VERSION).u64(nonce).u8(caps as u8 & 0x7F);
                 send(&w);
             }
             continue;

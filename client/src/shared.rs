@@ -82,6 +82,11 @@ pub struct Shared {
     pub fps_cap: AtomicU32,
     /// Picture quality asked of the Mac: 1 = quick response, 2 = high quality.
     pub quality: AtomicU32,
+    /// What this PC can decode, sent to the Mac when connecting. 0 = not known yet; otherwise
+    /// 0x80 | bit 0 H.264 | bit 1 HEVC in hardware.
+    pub caps: AtomicU32,
+    /// Set by the video thread to connect again (after `caps` changed).
+    pub rehello: AtomicBool,
 }
 
 /// The Mac's pointer picture, drawn locally so the pointer moves with no network delay.
