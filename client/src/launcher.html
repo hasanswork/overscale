@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Overscale</title>
+<style>
+  /* Same look as AirMic: one status, one big button, tiles below. Follows the system light or dark setting. */
+  :root {
+    --bg: hsl(215 15% 92%); --fg: hsl(215 15% 25%); --muted: hsl(215 15% 45%);
+    --primary: hsl(215 35% 55%); --on-primary: hsl(215 35% 96%); --error: hsl(0 40% 55%);
+    --live: #10b981; --wait: #f59e0b; --on: #059669;
+    --tone: var(--muted);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: hsl(215 15% 12%); --fg: hsl(215 15% 92%); --muted: hsl(215 12% 68%);
+      --primary: hsl(215 50% 66%); --on-primary: hsl(215 35% 12%); --error: hsl(0 60% 68%);
+    }
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; }
+  body {
+    font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+    background: var(--bg); color: var(--fg); overflow: hidden; user-select: none; cursor: default;
+    display: flex; flex-direction: column;
+  }
+  body.tone-live { --tone: var(--live); }
+  body.tone-wait { --tone: var(--wait); }
+  body.tone-bad { --tone: var(--error); }
+  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+  header { height: 56px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 12px 0 20px; }
+  .brand { display: flex; align-items: center; gap: 10px; pointer-events: none; }
+  .brand svg { width: 28px; height: 28px; }
+  .brand b { font-size: 16px; font-weight: 800; letter-spacing: -.01em; }
+  .brand span { font-size: 11px; font-weight: 500; color: var(--muted); margin-top: 2px; }
+  .bar { display: flex; gap: 4px; align-items: center; }
+  .ts { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 11px; margin-right: 6px; border-radius: 999px;
+    font-size: 11px; font-weight: 700; letter-spacing: .03em; color: var(--muted); background: color-mix(in srgb, var(--muted) 10%, transparent); white-space: nowrap; }
+  .ts i { width: 7px; height: 7px; border-radius: 999px; background: currentColor; opacity: .6; }
+  .ts.on { color: var(--on); background: color-mix(in srgb, var(--live) 13%, transparent); }
+  .ts.on i { opacity: 1; }
+  .ts.warn { color: var(--wait); background: color-mix(in srgb, var(--wait) 14%, transparent); }
+  .ts.warn i { opacity: 1; }
+  .bar-btn { width: 32px; height: 32px; border-radius: 999px; display: grid; place-items: center; color: var(--muted); transition: background-color .15s, color .15s; }
+  .bar-btn:hover { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--fg); }
+  .bar-btn.close:hover { background: color-mix(in srgb, var(--error) 18%, transparent); color: var(--error); }
+  .bar-btn svg { width: 16px; height: 16px; }
+
+  main { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 0 32px; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px; border-radius: 999px;
+    font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--tone); background: color-mix(in srgb, var(--tone) 13%, transparent); }
+  .dot { width: 8px; height: 8px; border-radius: 999px; background: var(--tone); }
+  .tone-live .dot, .tone-wait .dot { animation: pulse 1.6s ease-in-out infinite; }
+  .heads { text-align: center; }
+  h1 { font-size: 28px; line-height: 1.2; font-weight: 800; letter-spacing: -.02em; text-wrap: balance; }
+  .sub { margin: 6px auto 0; font-size: 14px; color: var(--muted); max-width: 460px; text-wrap: pretty; min-height: 20px; }
+
+  .fields { display: grid; grid-template-columns: 1.25fr 1fr; gap: 10px; width: 100%; max-width: 480px; }
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field label { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding-left: 14px; }
+  .field input { height: 40px; border-radius: 999px; border: 0; padding: 0 16px; font: inherit; font-size: 14px; font-weight: 600;
+    color: var(--fg); background: color-mix(in srgb, var(--muted) 12%, transparent); user-select: text; }
+  .field input::placeholder { color: color-mix(in srgb, var(--muted) 70%, transparent); font-weight: 500; }
+  .hidden { display: none !important; }
+
+  .power { width: 112px; height: 112px; flex: none; border-radius: 999px; display: grid; place-items: center;
+    color: var(--on-primary); background: var(--primary);
+    box-shadow: 0 10px 30px -8px color-mix(in srgb, var(--primary) 60%, transparent);
+    transition: transform .15s ease, box-shadow .2s ease, background-color .2s ease; }
+  .power:hover { transform: scale(1.04); }
+  .power:active { transform: scale(.96); }
+  .power.on { color: var(--tone); background: color-mix(in srgb, var(--tone) 14%, transparent);
+    box-shadow: 0 0 0 3px var(--tone), 0 0 36px -6px var(--tone); }
+  .power svg { width: 38px; height: 38px; }
+  .power .spin { animation: spin 1s linear infinite; }
+  .power-label { font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin-top: -8px; }
+
+  .meter { display: flex; align-items: flex-end; gap: 3px; height: 24px; transition: opacity .2s; }
+  .meter.idle { opacity: .35; }
+  .meter i { width: 6px; height: 100%; border-radius: 3px; background: color-mix(in srgb, var(--muted) 22%, transparent);
+    transform: scaleY(.3); transform-origin: bottom; transition: transform .15s linear, background-color .15s linear; }
+  .meter i.lit { background: var(--live); transform: scaleY(1); }
+
+  footer { flex: none; display: grid; grid-template-columns: repeat(12, 1fr); gap: 12px; padding: 0 16px 16px; }
+  .tile { grid-column: span 3; }
+  .tile.wide { grid-column: span 4; }
+  .tile.narrow { grid-column: span 2; }
+  .tile.mid { grid-column: span 4; }
+  .saved { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 560px; }
+  .chip { display: inline-flex; align-items: center; height: 32px; border-radius: 999px; font-size: 13px; font-weight: 600;
+    color: var(--fg); background: color-mix(in srgb, var(--primary) 16%, transparent); overflow: hidden; }
+  .chip .go { padding: 0 6px 0 14px; height: 100%; display: inline-flex; align-items: center; gap: 7px; }
+  .chip .go:hover { color: var(--primary); }
+  .chip .x { width: 28px; height: 100%; color: var(--muted); display: grid; place-items: center; }
+  .chip .x:hover { color: var(--error); }
+  .chip svg { width: 14px; height: 14px; }
+  .toggle:disabled { opacity: .45; cursor: default; }
+  .toggle:disabled:hover { color: var(--muted); }
+  .tile { border-radius: 16px; padding: 12px; background: color-mix(in srgb, var(--muted) 8%, transparent); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .tile-label { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .value, .toggle { height: 44px; border-radius: 999px; display: flex; align-items: center; justify-content: center; gap: 6px;
+    font-size: 13px; font-weight: 600; color: var(--muted); background: color-mix(in srgb, var(--muted) 12%, transparent);
+    font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 12px; }
+  .value.has { color: var(--fg); }
+  .toggle { width: 100%; transition: background-color .15s, color .15s; }
+  .toggle:hover { color: var(--fg); }
+  .toggle.on, .toggle.on:hover { background: var(--on); color: #fff; }
+  .toggle svg { width: 16px; height: 16px; flex: none; }
+
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .dot, .power .spin { animation: none !important; } .power, .meter i { transition: none; } }
+</style>
+</head>
+<body>
+  <header id="bar">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="9" fill="var(--primary)"/>
+        <rect x="7" y="8" width="18" height="12" rx="2" fill="none" stroke="var(--on-primary)" stroke-width="2"/>
+        <path d="M16 20.5v3M12 24h8" stroke="var(--on-primary)" stroke-width="2" stroke-linecap="round"/>
+        <path d="M14.2 10.6v6.6l1.8-1.5 1.3 2.4 1.2-.6-1.3-2.4 2.3-.2z" fill="var(--on-primary)"/>
+      </svg>
+      <b>Overscale</b><span>1.0</span>
+    </div>
+    <div class="bar">
+      <div class="ts" id="ts" title="Tailscale lets this PC reach your Mac from anywhere."><i></i><span id="ts-text">Tailscale…</span></div>
+      <button class="bar-btn" id="min" title="Minimize" aria-label="Minimize"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></svg></button>
+      <button class="bar-btn close" id="close" title="Close to the tray: Overscale keeps running" aria-label="Close to the tray"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+  </header>
+
+  <main>
+    <div class="pill"><span class="dot"></span><span id="state">Off</span></div>
+    <div class="heads">
+      <h1 id="head">Not connected</h1>
+      <p class="sub" id="sub">Enter your Mac's address and password, then press Connect.</p>
+    </div>
+
+    <div class="fields" id="fields">
+      <div class="field"><label for="host">Mac address</label><input id="host" placeholder="192.168.1.20" autocomplete="off" spellcheck="false"></div>
+      <div class="field"><label for="pass">Password</label><input id="pass" type="password" placeholder="From the Mac app" autocomplete="off"></div>
+    </div>
+
+    <div class="saved" id="saved" aria-label="Saved Macs"></div>
+
+    <button class="power" id="power" aria-pressed="false" title="Connect">
+      <svg id="ic-power" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>
+      <svg id="ic-spin" class="spin hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+    </button>
+    <div class="power-label" id="power-label">Connect</div>
+
+    <div class="meter idle" id="meter" role="img" aria-label="Frame rate"></div>
+  </main>
+
+  <footer>
+    <div class="tile wide"><div class="tile-label">Picture</div><div class="value" id="picture">Not connected</div></div>
+    <div class="tile narrow"><div class="tile-label">Delay</div><div class="value" id="delay">–</div></div>
+    <div class="tile"><div class="tile-label">Frame rate</div>
+      <button class="toggle" id="fps" title="60 is smoothest. 30 uses about half the data and helps on a slow connection.">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4"/><path d="M3.3 19a10 10 0 1 1 17.4 0"/></svg>
+        <span id="fps-text">60 a second</span>
+      </button>
+    </div>
+    <div class="tile"><div class="tile-label">Picture quality</div>
+      <button class="toggle" id="quality" title="Quick response: less data, the Mac reacts sooner, best on a slow link. High quality: sharper text and detail, needs a fast link.">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
+        <span id="quality-text">Quick response</span>
+      </button>
+    </div>
+    <div class="tile"><div class="tile-label">Numbers on screen</div>
+      <button class="toggle" id="overlay" aria-pressed="false" title="Shows live speed and delay numbers over the Mac's picture.">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 15 4-5 3 3 5-7"/></svg>
+        <span id="overlay-text">Off</span>
+      </button>
+    </div>
+    <div class="tile"><div class="tile-label">Mac's screen</div>
+      <button class="toggle" id="full" disabled title="Fills this PC's screen with the Mac. Press F11 to leave full screen.">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+        <span>Full screen</span>
+      </button>
+    </div>
+    <div class="tile"><div class="tile-label">Files</div>
+      <button class="toggle" id="sendfile" disabled title="Sends a file to the Mac's Downloads folder. You can also drop files on the Mac's screen.">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M7 8l5-5 5 5M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>
+        <span>Send a file</span>
+      </button>
+    </div>
+    <div class="tile"><div class="tile-label">Start with Windows</div>
+      <button class="toggle" id="autostart" aria-pressed="false" title="Opens Overscale in the tray when you sign in to Windows.">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>
+        <span id="autostart-text">Off</span>
+      </button>
+    </div>
+  </footer>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const post = (m) => { if (window.ipc) window.ipc.postMessage(m); };
+  const BARS = 32;
+  $('meter').innerHTML = '<i></i>'.repeat(BARS);
+
+  const TEXT = {
+    off:        ['Off',         'Not connected',            "Enter your Mac's address and password, then press Connect."],
+    connecting: ['Connecting',  'Connecting to your Mac…',  'Make sure Overscale Host is started on the Mac.'],
+    live:       ['Connected',   'You are controlling your Mac', "The Mac's screen is in its own window. Close that window to disconnect."],
+    failed:     ["Can't connect", "Can't reach the Mac",    'Check the address and the password, and that Overscale Host is started on the Mac.'],
+  };
+  const TONE = { off: '', connecting: 'tone-wait', live: 'tone-live', failed: 'tone-bad' };
+  let phase = 'off', overlay = false, autostart = false, fps = 60, quality = 1, saved = [];
+
+  function render(s) {
+    phase = s.phase;
+    const on = phase === 'connecting' || phase === 'live';
+    document.body.className = TONE[phase];
+    $('state').textContent = TEXT[phase][0];
+    $('head').textContent = TEXT[phase][1];
+    $('sub').textContent = s.message || TEXT[phase][2];
+    $('fields').classList.toggle('hidden', on);
+    $('saved').classList.toggle('hidden', on || !saved.length);
+    $('power').classList.toggle('on', on);
+    $('power').setAttribute('aria-pressed', on);
+    $('power').title = on ? 'Disconnect' : 'Connect';
+    $('power-label').textContent = on ? 'Disconnect' : 'Connect';
+    $('ic-power').classList.toggle('hidden', phase === 'connecting');
+    $('ic-spin').classList.toggle('hidden', phase !== 'connecting');
+    const live = phase === 'live';
+    const lit = live ? Math.round(Math.min(s.fps || 0, 60) / 60 * BARS) : 0;
+    [...$('meter').children].forEach((b, i) => b.classList.toggle('lit', i < lit));
+    $('meter').classList.toggle('idle', !live);
+    $('picture').textContent = live ? `${s.w}×${s.h} · ${Math.round(s.fps)} fps · ${s.mbps.toFixed(1)} Mb` : 'Not connected';
+    $('picture').classList.toggle('has', live);
+    $('delay').textContent = live && s.delay > 0 ? `${Math.round(s.delay)} ms` : '–';
+    $('delay').classList.toggle('has', live && s.delay > 0);
+    $('full').disabled = !live;
+    $('sendfile').disabled = !(live && s.files);
+    if (s.ts) { $('ts').className = 'ts ' + s.ts.state; $('ts-text').textContent = s.ts.text; }
+  }
+  function renderOverlay() {
+    $('overlay').classList.toggle('on', overlay);
+    $('overlay').setAttribute('aria-pressed', overlay);
+    $('overlay-text').textContent = overlay ? 'On' : 'Off';
+    $('autostart').classList.toggle('on', autostart);
+    $('autostart').setAttribute('aria-pressed', autostart);
+    $('autostart-text').textContent = autostart ? 'On' : 'Off';
+    $('fps-text').textContent = fps + ' a second';
+    $('quality-text').textContent = quality === 2 ? 'High quality' : 'Quick response';
+    $('quality').classList.toggle('on', quality === 2);
+  }
+
+  // Saved Macs: one click connects with the saved password.
+  function renderSaved() {
+    const box = $('saved');
+    box.textContent = '';
+    for (const host of saved) {
+      const chip = document.createElement('div'); chip.className = 'chip';
+      const go = document.createElement('button'); go.className = 'go'; go.title = 'Connect to ' + host + ' with the saved password';
+      go.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>';
+      go.append(host);
+      go.addEventListener('click', () => { $('host').value = host; post('connect\n' + host + '\n'); });
+      const x = document.createElement('button'); x.className = 'x'; x.title = 'Forget this Mac and its password'; x.setAttribute('aria-label', 'Forget ' + host);
+      x.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+      x.addEventListener('click', () => { saved = saved.filter((h) => h !== host); renderSaved(); hint(); post('forget\n' + host); });
+      chip.append(go, x); box.append(chip);
+    }
+    box.classList.toggle('hidden', !saved.length || phase === 'connecting' || phase === 'live');
+  }
+  function hint() { $('pass').placeholder = saved.includes($('host').value.trim()) ? 'Saved' : 'From the Mac app'; }
+  window.setSaved = (list) => { saved = list || []; renderSaved(); hint(); };
+
+  // Called by the app.
+  window.update = render;
+  window.init = (s) => {
+    $('host').value = s.host || '';
+    saved = s.saved || [];
+    overlay = !!s.overlay;
+    autostart = !!s.autostart;
+    fps = s.fps === 30 ? 30 : 60;
+    quality = s.quality === 2 ? 2 : 1;
+    renderOverlay(); renderSaved(); hint();
+    (saved.includes(s.host) ? $('power') : (s.host ? $('pass') : $('host'))).focus();
+  };
+
+  function toggle() {
+    if (phase === 'connecting' || phase === 'live') { post('disconnect'); return; }
+    const host = $('host').value.trim(), pass = $('pass').value;
+    if (!host) { $('host').focus(); return; }
+    if (!pass && !saved.includes(host)) { $('pass').focus(); return; }
+    post('connect\n' + host + '\n' + pass);
+    $('pass').value = '';
+  }
+  $('power').addEventListener('click', toggle);
+  for (const id of ['host', 'pass']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') toggle(); });
+  $('overlay').addEventListener('click', () => { overlay = !overlay; renderOverlay(); post('overlay\n' + (overlay ? 1 : 0)); });
+  $('autostart').addEventListener('click', () => { autostart = !autostart; renderOverlay(); post('autostart\n' + (autostart ? 1 : 0)); });
+  $('fps').addEventListener('click', () => { fps = fps === 60 ? 30 : 60; renderOverlay(); post('fps\n' + fps); });
+  $('quality').addEventListener('click', () => { quality = quality === 2 ? 1 : 2; renderOverlay(); post('quality\n' + quality); });
+  $('host').addEventListener('input', hint);
+  $('full').addEventListener('click', () => post('fullscreen'));
+  $('sendfile').addEventListener('click', () => post('sendfile'));
+  $('min').addEventListener('click', () => post('min'));
+  $('close').addEventListener('click', () => post('close'));
+  $('bar').addEventListener('mousedown', (e) => { if (e.button === 0 && !e.target.closest('button')) post('drag'); });
+  document.addEventListener('contextmenu', (e) => e.preventDefault());
+  render({ phase: 'off' });
+  post('ready');
+
+  // Preview in a normal browser (no app behind it): add #live, #connecting or #failed to the address.
+  if (!window.ipc) { saved = ['100.64.0.10', '192.168.1.20']; renderSaved(); hint(); }
+  if (!window.ipc && location.hash) render({ phase: location.hash.slice(1), fps: 58, mbps: 3.2, delay: 14, w: 1920, h: 1080, files: true, ts: { text: 'Tailscale · direct', state: 'on' } });
+</script>
+</body>
+</html>

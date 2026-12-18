@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Overscale Setup</title>
+<style>
+  /* Same look as AirMic: one status, one big button, tiles below. Follows the system light or dark setting. */
+  :root {
+    --bg: hsl(215 15% 92%); --fg: hsl(215 15% 25%); --muted: hsl(215 15% 45%);
+    --primary: hsl(215 35% 55%); --on-primary: hsl(215 35% 96%); --error: hsl(0 40% 55%);
+    --live: #10b981; --wait: #f59e0b; --on: #059669;
+    --tone: var(--muted);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: hsl(215 15% 12%); --fg: hsl(215 15% 92%); --muted: hsl(215 12% 68%);
+      --primary: hsl(215 50% 66%); --on-primary: hsl(215 35% 12%); --error: hsl(0 60% 68%);
+    }
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; }
+  body {
+    font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+    background: var(--bg); color: var(--fg); overflow: hidden; user-select: none; cursor: default;
+    display: flex; flex-direction: column;
+  }
+  body.tone-live { --tone: var(--live); }
+  body.tone-wait { --tone: var(--wait); }
+  body.tone-bad { --tone: var(--error); }
+  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+  header { height: 56px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 12px 0 20px; }
+  .brand { display: flex; align-items: center; gap: 10px; pointer-events: none; }
+  .brand svg { width: 28px; height: 28px; }
+  .brand b { font-size: 16px; font-weight: 800; letter-spacing: -.01em; }
+  .brand span { font-size: 11px; font-weight: 500; color: var(--muted); margin-top: 2px; }
+  .bar { display: flex; gap: 4px; align-items: center; }
+  .ts { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 11px; margin-right: 6px; border-radius: 999px;
+    font-size: 11px; font-weight: 700; letter-spacing: .03em; color: var(--muted); background: color-mix(in srgb, var(--muted) 10%, transparent); white-space: nowrap; }
+  .ts i { width: 7px; height: 7px; border-radius: 999px; background: currentColor; opacity: .6; }
+  .ts.on { color: var(--on); background: color-mix(in srgb, var(--live) 13%, transparent); }
+  .ts.on i { opacity: 1; }
+  .ts.warn { color: var(--wait); background: color-mix(in srgb, var(--wait) 14%, transparent); }
+  .ts.warn i { opacity: 1; }
+  .bar-btn { width: 32px; height: 32px; border-radius: 999px; display: grid; place-items: center; color: var(--muted); transition: background-color .15s, color .15s; }
+  .bar-btn:hover { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--fg); }
+  .bar-btn.close:hover { background: color-mix(in srgb, var(--error) 18%, transparent); color: var(--error); }
+  .bar-btn svg { width: 16px; height: 16px; }
+
+  main { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 0 32px; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px; border-radius: 999px;
+    font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--tone); background: color-mix(in srgb, var(--tone) 13%, transparent); }
+  .dot { width: 8px; height: 8px; border-radius: 999px; background: var(--tone); }
+  .tone-live .dot, .tone-wait .dot { animation: pulse 1.6s ease-in-out infinite; }
+  .heads { text-align: center; }
+  h1 { font-size: 28px; line-height: 1.2; font-weight: 800; letter-spacing: -.02em; text-wrap: balance; }
+  .sub { margin: 6px auto 0; font-size: 14px; color: var(--muted); max-width: 460px; text-wrap: pretty; min-height: 20px; }
+
+  .fields { display: grid; grid-template-columns: 1.25fr 1fr; gap: 10px; width: 100%; max-width: 480px; }
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field label { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding-left: 14px; }
+  .field input { height: 40px; border-radius: 999px; border: 0; padding: 0 16px; font: inherit; font-size: 14px; font-weight: 600;
+    color: var(--fg); background: color-mix(in srgb, var(--muted) 12%, transparent); user-select: text; }
+  .field input::placeholder { color: color-mix(in srgb, var(--muted) 70%, transparent); font-weight: 500; }
+  .hidden { display: none !important; }
+
+  .power { width: 112px; height: 112px; flex: none; border-radius: 999px; display: grid; place-items: center;
+    color: var(--on-primary); background: var(--primary);
+    box-shadow: 0 10px 30px -8px color-mix(in srgb, var(--primary) 60%, transparent);
+    transition: transform .15s ease, box-shadow .2s ease, background-color .2s ease; }
+  .power:hover { transform: scale(1.04); }
+  .power:active { transform: scale(.96); }
+  .power.on { color: var(--tone); background: color-mix(in srgb, var(--tone) 14%, transparent);
+    box-shadow: 0 0 0 3px var(--tone), 0 0 36px -6px var(--tone); }
+  .power svg { width: 38px; height: 38px; }
+  .power .spin { animation: spin 1s linear infinite; }
+  .power-label { font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin-top: -8px; }
+
+  .meter { display: flex; align-items: flex-end; gap: 3px; height: 24px; transition: opacity .2s; }
+  .meter.idle { opacity: .35; }
+  .meter i { width: 6px; height: 100%; border-radius: 3px; background: color-mix(in srgb, var(--muted) 22%, transparent);
+    transform: scaleY(.3); transform-origin: bottom; transition: transform .15s linear, background-color .15s linear; }
+  .meter i.lit { background: var(--live); transform: scaleY(1); }
+
+  footer { flex: none; display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; padding: 0 16px 16px; }
+  .tile { grid-column: span 2; }
+  .tile.wide { grid-column: span 3; }
+  .tile.narrow { grid-column: span 1; }
+  .toggle:disabled { opacity: .45; cursor: default; }
+  .toggle:disabled:hover { color: var(--muted); }
+  .tile { border-radius: 16px; padding: 12px; background: color-mix(in srgb, var(--muted) 8%, transparent); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .tile-label { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .value, .toggle { height: 44px; border-radius: 999px; display: flex; align-items: center; justify-content: center; gap: 6px;
+    font-size: 13px; font-weight: 600; color: var(--muted); background: color-mix(in srgb, var(--muted) 12%, transparent);
+    font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 12px; }
+  .value.has { color: var(--fg); }
+  .toggle { width: 100%; transition: background-color .15s, color .15s; }
+  .toggle:hover { color: var(--fg); }
+  .toggle.on, .toggle.on:hover { background: var(--on); color: #fff; }
+  .toggle svg { width: 16px; height: 16px; flex: none; }
+
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .dot, .power .spin { animation: none !important; } .power, .meter i { transition: none; } }
+
+  main { gap: 20px; }
+  .checks { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 340px; }
+  .check { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 16px; border-radius: 999px; font-size: 14px; font-weight: 600;
+    background: color-mix(in srgb, var(--muted) 10%, transparent); cursor: pointer; }
+  .check input { width: 18px; height: 18px; accent-color: var(--on); cursor: pointer; }
+  .go { height: 48px; padding: 0 34px; border-radius: 999px; font-size: 15px; font-weight: 700; color: var(--on-primary); background: var(--primary);
+    box-shadow: 0 10px 30px -8px color-mix(in srgb, var(--primary) 60%, transparent); transition: transform .15s ease; }
+  .go:hover { transform: scale(1.03); }
+  .go:disabled { opacity: .6; cursor: default; transform: none; }
+  .where { font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+  <header id="bar">
+    <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="9" fill="var(--primary)"/>
+        <rect x="7" y="8" width="18" height="12" rx="2" fill="none" stroke="var(--on-primary)" stroke-width="2"/>
+        <path d="M16 20.5v3M12 24h8" stroke="var(--on-primary)" stroke-width="2" stroke-linecap="round"/>
+        <path d="M14.2 10.6v6.6l1.8-1.5 1.3 2.4 1.2-.6-1.3-2.4 2.3-.2z" fill="var(--on-primary)"/>
+      </svg><b>Overscale</b><span>Setup</span></div>
+    <div class="bar">
+      <button class="bar-btn" id="min" title="Minimize" aria-label="Minimize"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></svg></button>
+      <button class="bar-btn close" id="close" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+  </header>
+  <main>
+    <div class="heads">
+      <h1 id="head">Install Overscale</h1>
+      <p class="sub" id="sub">Control your Mac from this PC. It installs for your Windows account only, with no administrator prompt.</p>
+    </div>
+    <div class="checks" id="checks">
+      <label class="check"><input type="checkbox" id="desktop" checked> Add a shortcut on the desktop</label>
+      <label class="check"><input type="checkbox" id="auto"> Start with Windows, in the tray</label>
+    </div>
+    <button class="go" id="go">Install</button>
+    <div class="where" id="where">You can remove it later under Windows Settings, Installed apps.</div>
+  </main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const post = (m) => { if (window.ipc) window.ipc.postMessage(m); };
+  let installed = false;
+  $('go').addEventListener('click', () => {
+    if (installed) { post('open'); return; }
+    $('go').disabled = true; $('go').textContent = 'Installing…';
+    setTimeout(() => post('install\n' + ($('desktop').checked ? 1 : 0) + '\n' + ($('auto').checked ? 1 : 0)), 50);
+  });
+  window.done = () => {
+    installed = true;
+    document.body.className = 'tone-live';
+    $('head').textContent = 'Overscale is installed';
+    $('sub').textContent = 'You will find it in the Start menu. Closing its window keeps it running in the tray.';
+    $('checks').classList.add('hidden'); $('where').classList.add('hidden');
+    $('go').disabled = false; $('go').textContent = 'Open Overscale';
+  };
+  window.fail = (m) => {
+    document.body.className = 'tone-bad';
+    $('head').textContent = 'Setup could not finish';
+    $('sub').textContent = m;
+    $('go').disabled = false; $('go').textContent = 'Try again';
+  };
+  $('min').addEventListener('click', () => post('min'));
+  $('close').addEventListener('click', () => post('close'));
+  $('bar').addEventListener('mousedown', (e) => { if (e.button === 0 && !e.target.closest('button')) post('drag'); });
+  document.addEventListener('contextmenu', (e) => e.preventDefault());
+  if (!window.ipc && location.hash === '#done') window.done();
+</script>
+</body>
+</html>
