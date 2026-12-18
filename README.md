@@ -5,6 +5,7 @@ Control a Mac from a Windows PC. The Mac's screen, mouse and keyboard appear in 
 [![Latest release](https://img.shields.io/github/v/release/hasanswork/overscale)](https://github.com/hasanswork/overscale/releases/latest)
 ![Host: macOS](https://img.shields.io/badge/host-macOS-lightgrey)
 ![Controller: Windows](https://img.shields.io/badge/controller-Windows%2010%2F11-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 | On the Mac | On the PC |
 |---|---|
@@ -177,3 +178,7 @@ Button and key events are repeated in later input packets; the host applies each
 - One controller at a time, main display only, IPv4, direct connection only (no relay or NAT traversal yet).
 - The password is the only secret. Use a long random one; the host prints one if none is given.
 - No audio. Pictures and files copied on the Mac cannot be pasted on the PC yet (text can).
+
+## License
+
+[MIT](LICENSE).
