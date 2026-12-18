@@ -583,6 +583,15 @@ func runCLI(_ cfgIn: Config) -> Never {
     keepAlive = host      // the threads only hold it weakly
     let link = FileLink(port: cfg.port, password: cfg.password)
     link.onNote = { logLine("files: \($0)") }
+    // RD_CLIP_DIR: use two files in this folder in place of the Mac's clipboard (used by the loopback test).
+    if let dir = ProcessInfo.processInfo.environment["RD_CLIP_DIR"] {
+        let src = dir + "/mac_copy.txt", dst = dir + "/mac_clipboard.txt"
+        link.clipRead = {
+            let d = (try? FileManager.default.attributesOfItem(atPath: src)[.modificationDate]) as? Date
+            return (Int((d?.timeIntervalSince1970 ?? 0) * 1000), try? String(contentsOfFile: src, encoding: .utf8))
+        }
+        link.clipWrite = { try? $0.write(toFile: dst, atomically: true, encoding: .utf8) }
+    }
     link.onReady = { ready in
         // RD_TEST_SEND: a file to send as soon as the controller connects (used by the loopback test).
         if ready, let p = ProcessInfo.processInfo.environment["RD_TEST_SEND"] { link.send(URL(fileURLWithPath: p)) }

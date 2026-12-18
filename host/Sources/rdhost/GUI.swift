@@ -461,11 +461,11 @@ struct HostView: View {
                 }
                 .frame(maxWidth: .infinity).layoutPriority(1.5)
 
-                tile("PC Ctrl key") {
-                    toggle(icon: "command", text: m.ctrlIsCommand ? "Acts as ⌘" : "Stays Ctrl", on: m.ctrlIsCommand, bad: false) {
+                tile("Windows keys") {
+                    toggle(icon: "command", text: m.ctrlIsCommand ? "Mapped" : "As typed", on: m.ctrlIsCommand, bad: false) {
                         m.setCtrl(!m.ctrlIsCommand)
                     }
-                    .help("On: Ctrl+C on the PC copies on the Mac.")
+                    .help("On: Windows shortcuts do the Mac thing. Ctrl+C/V/Z/S copy, paste, undo, save. Alt+Tab switches apps, Alt+F4 quits. Ctrl+arrows jump by word, Home and End go to the line's start and end. F5 reloads, Print Screen takes a picture, the Windows key opens Spotlight.")
                 }
                 .frame(width: 150)
 

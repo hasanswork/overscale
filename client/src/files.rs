@@ -4,7 +4,11 @@
 //!
 //! Wire: client sends 16 random bytes, host answers 16 random bytes; then frames
 //! `u32 length | ciphertext | tag(16)` with a nonce that counts up from 0 in each direction.
-//! First byte of a frame: 1 begin (u64 size, name), 2 data, 3 end, 4 abort, 5 hello.
+//! First byte of a frame: 1 begin (u64 size, name), 2 data, 3 end, 4 abort, 5 hello,
+//! 6 clipboard text (UTF-8, at most 1,000,000 bytes).
+//!
+//! Clipboard: text copied on one computer is put on the other one's clipboard. Only text copied
+//! while connected is shared, never what was on the clipboard before.
 use crate::shared::*;
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
@@ -25,6 +29,8 @@ const DATA: u8 = 2;
 const END: u8 = 3;
 const ABORT: u8 = 4;
 const HELLO: u8 = 5;
+const CLIP: u8 = 6;
+const CLIP_MAX: usize = 1_000_000;
 
 struct Cipher {
     c: ChaCha20Poly1305,
@@ -140,6 +146,12 @@ fn receive_loop(mut s: TcpStream, mut rx: Cipher, shared: Arc<Shared>, alive: Ar
                     log(&format!("file received: {}", path.display()));
                 }
             }
+            Some(CLIP) => {
+                let text = String::from_utf8_lossy(&f[1..]).replace("\r\n", "\n");
+                *shared.clip_remote.lock().unwrap() = text.clone();
+                crate::clip::write(&text);
+                log(&format!("clipboard: text from the Mac ({} bytes)", text.len()));
+            }
             Some(ABORT) => {
                 if let Some((_, path, _, _)) = file.take() {
                     let _ = std::fs::remove_file(path);
@@ -240,6 +252,7 @@ pub fn start(addr: SocketAddr, password: &str, shared: Arc<Shared>) {
                 continue;
             }
             shared.file_ready.store(true, Relaxed);
+            let mut clip_seq = crate::clip::seq(); // what is on the clipboard now stays here
             while alive.load(Relaxed) && !shared.quit.load(Relaxed) {
                 match rx_files.recv_timeout(Duration::from_millis(300)) {
                     Ok(path) => {
@@ -250,6 +263,26 @@ pub fn start(addr: SocketAddr, password: &str, shared: Arc<Shared>) {
                     }
                     Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => return,
+                }
+                // Something new was copied on this PC: give it to the Mac.
+                let n = crate::clip::seq();
+                if n != clip_seq {
+                    clip_seq = n;
+                    if let Some(text) = crate::clip::read() {
+                        let from_mac = *shared.clip_remote.lock().unwrap() == text;
+                        if !text.is_empty() && !from_mac {
+                            if text.len() > CLIP_MAX {
+                                note(&shared, "The copied text is too long to share with the Mac.".into());
+                            } else {
+                                let mut frame = vec![CLIP];
+                                frame.extend_from_slice(text.as_bytes());
+                                if tx.write(&mut s, &frame).is_err() {
+                                    break;
+                                }
+                                log(&format!("clipboard: text to the Mac ({} bytes)", text.len()));
+                            }
+                        }
+                    }
                 }
             }
             shared.file_ready.store(false, Relaxed);

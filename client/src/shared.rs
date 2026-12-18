@@ -78,6 +78,8 @@ pub struct Shared {
     pub file_tx: Mutex<Option<std::sync::mpsc::Sender<std::path::PathBuf>>>,
     pub file_ready: AtomicBool,
     pub file_note: Mutex<String>,
+    /// The last clipboard text that came from the Mac, so it is not sent straight back.
+    pub clip_remote: Mutex<String>,
     /// Frame rate asked of the Mac (0 = no limit).
     pub fps_cap: AtomicU32,
     /// Picture quality asked of the Mac: 1 = quick response, 2 = high quality.

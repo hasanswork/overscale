@@ -293,7 +293,9 @@ unsafe extern "system" fn key_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
                 let down = wp.0 as u32 == WM_KEYDOWN || wp.0 as u32 == WM_SYSKEYDOWN;
                 let alt = k.flags.0 & LLKHF_ALTDOWN.0 != 0;
                 let ctrl = GetAsyncKeyState(VK_CONTROL.0 as i32) < 0;
+                // Print Screen goes to the Mac (it takes a picture there) instead of Windows' own snipping tool.
                 let take = vk == VK_LWIN.0 as i32
+                    || vk == VK_SNAPSHOT.0 as i32
                     || vk == VK_RWIN.0 as i32
                     || (alt && (vk == VK_TAB.0 as i32 || vk == VK_ESCAPE.0 as i32))
                     || (ctrl && vk == VK_ESCAPE.0 as i32);

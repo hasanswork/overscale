@@ -4,6 +4,7 @@
 //! The same .exe is also its own setup program (see install.rs).
 #![windows_subsystem = "windows"]
 
+mod clip;
 mod files;
 mod gpu;
 mod install;
@@ -343,6 +344,7 @@ fn main() {
         let mut phase = if failed { "failed" } else { "off" };
         let mut live = shared::Live::default();
         let (mut w, mut h) = (0, 0);
+        let mut codec = "";
         let mut files_ready = false;
         let mut end: Option<(bool, String)> = None;
         if let Some(s) = session.as_mut() {
@@ -368,6 +370,7 @@ fn main() {
                 live = *s.shared.live.lock().unwrap();
                 w = s.shared.width.load(Relaxed);
                 h = s.shared.height.load(Relaxed);
+                codec = if s.shared.codec.load(Relaxed) == 1 { "HEVC" } else { "H.264" };
                 files_ready = s.shared.file_ready.load(Relaxed);
                 message = s.shared.file_note.lock().unwrap().clone(); // last file sent or received
             } else if !was_connected && s.started.elapsed() > Duration::from_secs(6) {
@@ -388,7 +391,7 @@ fn main() {
         let ts = tailscale::STATUS.lock().unwrap().clone().unwrap_or_default();
         let ts_js = if ts.text.is_empty() { "null".to_string() } else { format!("{{text:{},state:'{}'}}", js_string(&ts.text), ts.state) };
         let push = format!(
-            "update({{phase:'{phase}',fps:{:.0},mbps:{:.1},delay:{:.0},w:{w},h:{h},files:{files_ready},ts:{ts_js},message:{}}})",
+            "update({{phase:'{phase}',fps:{:.0},mbps:{:.1},delay:{:.0},w:{w},h:{h},codec:'{codec}',files:{files_ready},ts:{ts_js},message:{}}})",
             live.fps,
             live.mbps,
             live.delay_ms,

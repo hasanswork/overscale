@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import AppKit
 
 // File transfer between the PC and this Mac. It runs beside the picture on its own TCP connection
 // on the same port (so it goes over Tailscale whenever the picture does), encrypted with keys made
@@ -7,7 +8,12 @@ import CryptoKit
 //
 // Wire: the PC sends 16 random bytes, the Mac answers 16 random bytes; then frames
 // `u32 length | ciphertext | tag(16)` with a nonce that counts up from 0 in each direction.
-// First byte of a frame: 1 begin (u64 size, name), 2 data, 3 end, 4 abort, 5 hello.
+// First byte of a frame: 1 begin (u64 size, name), 2 data, 3 end, 4 abort, 5 hello,
+// 6 clipboard text (UTF-8, at most 1,000,000 bytes).
+//
+// Clipboard: text copied on one computer is put on the other one's clipboard. Only text copied
+// while connected is shared, never what was on the clipboard before, and never items a password
+// manager marks as secret.
 
 private struct StreamCipher {
     let key: SymmetricKey
@@ -55,6 +61,30 @@ final class FileLink {
     var onReady: ((Bool) -> Void)?
     var onReceived: ((URL) -> Void)?
 
+    // Clipboard sharing. The two closures are the Mac's clipboard; the loopback test swaps them for files.
+    /// Off: nothing copied here is sent, and text from the PC is ignored.
+    var clipboardOn: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return clipOn }
+        set { lock.lock(); clipOn = newValue; lock.unlock() }
+    }
+    /// (change number, text or nil when it is not shareable text)
+    var clipRead: () -> (Int, String?) = {
+        let pb = NSPasteboard.general
+        let secret = pb.types?.contains { $0.rawValue == "org.nspasteboard.ConcealedType" || $0.rawValue == "org.nspasteboard.TransientType" } ?? false
+        return (pb.changeCount, secret ? nil : pb.string(forType: .string))
+    }
+    var clipWrite: (String) -> Void = { text in
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+    }
+    private var clipOn = true
+    private var clipSeen = 0
+    private var clipRemote = ""
+    private var clipTimer: DispatchSourceTimer?
+    private let clipQueue = DispatchQueue(label: "files.clipboard")
+    static let clipMax = 1_000_000
+
     init(port: UInt16, password: String) {
         self.port = port
         self.password = password
@@ -78,6 +108,12 @@ final class FileLink {
             throw NSError(domain: "files", code: 2, userInfo: [NSLocalizedDescriptionKey: "TCP port \(port) is in use"])
         }
         listenFd = s
+        clipSeen = clipRead().0
+        let timer = DispatchSource.makeTimerSource(queue: clipQueue)
+        timer.schedule(deadline: .now() + 0.3, repeating: 0.3)
+        timer.setEventHandler { [weak self] in self?.clipTick() }
+        timer.resume()
+        clipTimer = timer
         let t = Thread { [weak self] in self?.acceptLoop(s) }
         t.name = "files-accept"
         t.start()
@@ -89,6 +125,7 @@ final class FileLink {
         let (l, c) = (listenFd, fd)
         listenFd = -1; fd = -1; tx = nil
         lock.unlock()
+        clipTimer?.cancel(); clipTimer = nil
         if l >= 0 { shutdown(l, SHUT_RDWR); close(l) }
         if c >= 0 { shutdown(c, SHUT_RDWR) }      // the reader closes it
     }
@@ -211,6 +248,16 @@ final class FileLink {
                 }
             case 4:
                 if path != nil { discard(); onNote?("The PC stopped sending the file.") }
+            case 6:
+                let text = String(decoding: body, as: UTF8.self).replacingOccurrences(of: "\r\n", with: "\n")
+                lock.lock()
+                let on = clipOn
+                if on { clipRemote = text }
+                lock.unlock()
+                if on {
+                    clipWrite(text)
+                    logLine("clipboard: text from the PC (\(body.count) bytes)")
+                }
             default: break
             }
         }
@@ -238,6 +285,32 @@ final class FileLink {
             i += 1
         }
         return url
+    }
+
+    /// Every 0.3 s: if something new was copied on this Mac while the PC is connected, give it to the PC.
+    private func clipTick() {
+        let (n, text) = clipRead()
+        lock.lock()
+        let changed = n != clipSeen
+        clipSeen = n        // also while not connected, so an old copy is never sent later
+        let ready = fd >= 0 && clipOn
+        let remote = clipRemote
+        lock.unlock()
+        guard changed, ready, let text, !text.isEmpty, text != remote else { return }
+        let data = Data(text.utf8)
+        guard data.count <= FileLink.clipMax else { onNote?("The copied text is too long to share with the PC."); return }
+        sendQueue.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let c = self.fd
+            var cipher = self.tx
+            self.lock.unlock()
+            guard c >= 0, cipher != nil else { return }
+            if self.writeAll(c, cipher!.seal(Data([6]) + data)) { logLine("clipboard: text to the PC (\(data.count) bytes)") }
+            self.lock.lock()
+            if self.fd == c { self.tx = cipher }
+            self.lock.unlock()
+        }
     }
 
     /// Sends a file to the PC's Downloads folder. Files go one after another.

@@ -105,6 +105,12 @@
     font-size: 13px; font-weight: 600; color: var(--muted); background: color-mix(in srgb, var(--muted) 12%, transparent);
     font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 12px; }
   .value.has { color: var(--fg); }
+  /* Two choices side by side; the one in use is filled. */
+  .seg { height: 44px; border-radius: 999px; display: flex; padding: 4px; gap: 4px; background: color-mix(in srgb, var(--muted) 12%, transparent); }
+  .seg button { flex: 1; min-width: 0; border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap;
+    font-variant-numeric: tabular-nums; transition: background-color .15s, color .15s; }
+  .seg button:hover { color: var(--fg); }
+  .seg button.on, .seg button.on:hover { background: var(--on); color: #fff; }
   .toggle { width: 100%; transition: background-color .15s, color .15s; }
   .toggle:hover { color: var(--fg); }
   .toggle.on, .toggle.on:hover { background: var(--on); color: #fff; }
@@ -157,19 +163,19 @@
   </main>
 
   <footer>
-    <div class="tile wide"><div class="tile-label">Picture</div><div class="value" id="picture">Not connected</div></div>
+    <div class="tile wide"><div class="tile-label" id="picture-label">Picture</div><div class="value" id="picture">Not connected</div></div>
     <div class="tile narrow"><div class="tile-label">Delay</div><div class="value" id="delay">–</div></div>
-    <div class="tile"><div class="tile-label">Frame rate</div>
-      <button class="toggle" id="fps" title="60 is smoothest. 30 uses about half the data and helps on a slow connection.">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4"/><path d="M3.3 19a10 10 0 1 1 17.4 0"/></svg>
-        <span id="fps-text">60 a second</span>
-      </button>
+    <div class="tile narrow"><div class="tile-label">Frame rate</div>
+      <div class="seg" role="group" aria-label="Frame rate" title="60 is smoothest. 30 uses about half the data and helps on a slow connection.">
+        <button id="fps-30" data-fps="30">30</button>
+        <button id="fps-60" data-fps="60">60</button>
+      </div>
     </div>
-    <div class="tile"><div class="tile-label">Picture quality</div>
-      <button class="toggle" id="quality" title="Quick response: less data, the Mac reacts sooner, best on a slow link. High quality: sharper text and detail, needs a fast link.">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
-        <span id="quality-text">Quick response</span>
-      </button>
+    <div class="tile wide"><div class="tile-label">Picture quality</div>
+      <div class="seg" role="group" aria-label="Picture quality">
+        <button id="q-1" data-q="1" title="Less data for each frame, so the Mac reacts sooner. Best on a slow or distant connection.">Quick response</button>
+        <button id="q-2" data-q="2" title="More data for each frame, so text and detail are sharper. Needs a fast connection.">High quality</button>
+      </div>
     </div>
     <div class="tile"><div class="tile-label">Numbers on screen</div>
       <button class="toggle" id="overlay" aria-pressed="false" title="Shows live speed and delay numbers over the Mac's picture.">
@@ -233,6 +239,7 @@
     $('meter').classList.toggle('idle', !live);
     $('picture').textContent = live ? `${s.w}×${s.h} · ${Math.round(s.fps)} fps · ${s.mbps.toFixed(1)} Mb` : 'Not connected';
     $('picture').classList.toggle('has', live);
+    $('picture-label').textContent = live && s.codec ? 'Picture · ' + s.codec : 'Picture';
     $('delay').textContent = live && s.delay > 0 ? `${Math.round(s.delay)} ms` : '–';
     $('delay').classList.toggle('has', live && s.delay > 0);
     $('full').disabled = !live;
@@ -246,9 +253,10 @@
     $('autostart').classList.toggle('on', autostart);
     $('autostart').setAttribute('aria-pressed', autostart);
     $('autostart-text').textContent = autostart ? 'On' : 'Off';
-    $('fps-text').textContent = fps + ' a second';
-    $('quality-text').textContent = quality === 2 ? 'High quality' : 'Quick response';
-    $('quality').classList.toggle('on', quality === 2);
+    for (const [id, on] of [['fps-30', fps === 30], ['fps-60', fps === 60], ['q-1', quality === 1], ['q-2', quality === 2]]) {
+      $(id).classList.toggle('on', on);
+      $(id).setAttribute('aria-pressed', on);
+    }
   }
 
   // Saved Macs: one click connects with the saved password.
@@ -296,8 +304,8 @@
   for (const id of ['host', 'pass']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') toggle(); });
   $('overlay').addEventListener('click', () => { overlay = !overlay; renderOverlay(); post('overlay\n' + (overlay ? 1 : 0)); });
   $('autostart').addEventListener('click', () => { autostart = !autostart; renderOverlay(); post('autostart\n' + (autostart ? 1 : 0)); });
-  $('fps').addEventListener('click', () => { fps = fps === 60 ? 30 : 60; renderOverlay(); post('fps\n' + fps); });
-  $('quality').addEventListener('click', () => { quality = quality === 2 ? 1 : 2; renderOverlay(); post('quality\n' + quality); });
+  for (const b of document.querySelectorAll('[data-fps]')) b.addEventListener('click', () => { fps = +b.dataset.fps; renderOverlay(); post('fps\n' + fps); });
+  for (const b of document.querySelectorAll('[data-q]')) b.addEventListener('click', () => { quality = +b.dataset.q; renderOverlay(); post('quality\n' + quality); });
   $('host').addEventListener('input', hint);
   $('full').addEventListener('click', () => post('fullscreen'));
   $('sendfile').addEventListener('click', () => post('sendfile'));
@@ -309,8 +317,8 @@
   post('ready');
 
   // Preview in a normal browser (no app behind it): add #live, #connecting or #failed to the address.
-  if (!window.ipc) { saved = ['100.64.0.10', '192.168.1.20']; renderSaved(); hint(); }
-  if (!window.ipc && location.hash) render({ phase: location.hash.slice(1), fps: 58, mbps: 3.2, delay: 14, w: 1920, h: 1080, files: true, ts: { text: 'Tailscale · direct', state: 'on' } });
+  if (!window.ipc) { saved = ['100.64.0.10', '192.168.1.20']; renderSaved(); hint(); renderOverlay(); }
+  if (!window.ipc && location.hash) render({ phase: location.hash.slice(1), fps: 58, mbps: 3.2, delay: 14, w: 1920, h: 1080, codec: 'HEVC', files: true, ts: { text: 'Tailscale · direct', state: 'on' } });
 </script>
 </body>
 </html>

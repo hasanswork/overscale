@@ -12,7 +12,8 @@ final class InputInjector {
     private var lastClickPos = CGPoint.zero
     private var lastClickButton: Int32 = -1
     private var clickCount: Int64 = 1
-    /// Windows Ctrl -> macOS Command (so Ctrl+C copies). Off = Ctrl stays Control.
+    /// Windows keys and shortcuts are turned into their Mac equivalents (Ctrl -> Command, so Ctrl+C
+    /// copies; plus the list in `shortcut`). Off = every key is sent as typed.
     var ctrlIsCommand = true
 
     func setDisplay(_ id: CGDirectDisplayID) { bounds = CGDisplayBounds(id) }
@@ -26,6 +27,7 @@ final class InputInjector {
         for b in buttons { button(b, down: false) }
         buttons.removeAll()
         flags = []
+        pcCtrl = false; pcAlt = false; winAlone = false; altTab = false
     }
 
     func move(nx: UInt16, ny: UInt16) {
@@ -77,13 +79,108 @@ final class InputInjector {
         }
     }
 
+    // Which Windows modifier keys the PC is holding (as typed there, before any mapping).
+    private var pcCtrl = false, pcAlt = false
+    private var winAlone = false        // the Windows key went down and nothing else was pressed since
+    private var altTab = false          // Alt+Tab is in progress: Alt is acting as Command
+
+    /// Test hook: when set, key events go here instead of to macOS.
+    var dryRun: ((CGKeyCode, Bool, CGEventFlags) -> Void)?
+
+    private func post(_ code: CGKeyCode, _ down: Bool) {
+        if let d = dryRun { d(code, down, flags); return }
+        if let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) {
+            e.flags = flags
+            e.post(tap: .cghidEventTap)
+        }
+    }
+
+    private func modifier(_ code: CGKeyCode, _ mask: CGEventFlags, _ down: Bool) {
+        if down { flags.insert(mask) } else { flags.remove(mask) }
+        post(code, down)
+    }
+
+    /// One key event sent with a different set of Mac modifiers than the ones held now; the held
+    /// ones are put back straight after. Shift is only ever added, never taken away.
+    private func remapped(_ code: CGKeyCode, _ want: CGEventFlags, down: Bool) {
+        if !down { post(code, false); return }      // letting a key go needs no modifiers
+        let mods: [(CGEventFlags, CGKeyCode)] = [(.maskCommand, 55), (.maskAlternate, 58), (.maskControl, 59)]
+        let before = flags
+        let addShift = want.contains(.maskShift) && !before.contains(.maskShift)
+        for (m, k) in mods where before.contains(m) && !want.contains(m) { modifier(k, m, false) }
+        for (m, k) in mods where !before.contains(m) && want.contains(m) { modifier(k, m, true) }
+        if addShift { modifier(56, .maskShift, true) }
+        post(code, down)
+        if addShift { modifier(56, .maskShift, false) }
+        for (m, k) in mods where !before.contains(m) && want.contains(m) { modifier(k, m, false) }
+        for (m, k) in mods where before.contains(m) && !want.contains(m) { modifier(k, m, true) }
+    }
+
+    /// Windows shortcuts whose Mac equivalent is a different key or a different modifier.
+    private func shortcut(_ vk: Int32) -> (CGKeyCode, CGEventFlags)? {
+        switch (vk, pcCtrl, pcAlt) {
+        case (0x25, true, false): return (123, .maskAlternate)              // Ctrl+Left: one word left
+        case (0x27, true, false): return (124, .maskAlternate)              // Ctrl+Right: one word right
+        case (0x08, true, false): return (51, .maskAlternate)               // Ctrl+Backspace: delete a word
+        case (0x2E, true, false): return (117, .maskAlternate)              // Ctrl+Delete: delete the next word
+        case (0x24, false, false): return (0, .maskControl)                 // Home: start of the line (Control+A)
+        case (0x23, false, false): return (14, .maskControl)                // End: end of the line (Control+E)
+        case (0x24, true, false): return (126, .maskCommand)                // Ctrl+Home: top of the document
+        case (0x23, true, false): return (125, .maskCommand)                // Ctrl+End: bottom of the document
+        case (0x59, true, false): return (6, [.maskCommand, .maskShift])    // Ctrl+Y: redo
+        case (0x09, true, false): return (48, .maskControl)                 // Ctrl+Tab: next tab, not the app switcher
+        case (0x73, false, true): return (12, .maskCommand)                 // Alt+F4: quit the app
+        case (0x25, false, true): return (33, .maskCommand)                 // Alt+Left: back
+        case (0x27, false, true): return (30, .maskCommand)                 // Alt+Right: forward
+        case (0x74, _, false): return (15, .maskCommand)                    // F5: reload
+        default: return nil
+        }
+    }
+
     func key(vk: Int32, down: Bool) {
+        let isCtrl = vk == 0x11 || vk == 0xA2 || vk == 0xA3
+        let isAlt = vk == 0x12 || vk == 0xA4 || vk == 0xA5
+        let isWin = vk == 0x5B || vk == 0x5C
+        let isShift = vk == 0x10 || vk == 0xA0 || vk == 0xA1
+        if isCtrl { pcCtrl = down }
+        if isAlt { pcAlt = down }
+
+        if ctrlIsCommand {
+            // Print Screen: a picture of the whole Mac screen, saved on the Mac (Command+Shift+3).
+            if vk == 0x2C {
+                if !down { remapped(20, [.maskCommand, .maskShift], down: true); remapped(20, [.maskCommand, .maskShift], down: false) }
+                return
+            }
+            // Alt+Tab switches apps: Alt acts as Command until it is let go.
+            if vk == 0x09, pcAlt, !pcCtrl {
+                if down, !altTab {
+                    altTab = true
+                    modifier(58, .maskAlternate, false)
+                    modifier(55, .maskCommand, true)
+                }
+                post(48, down)
+                return
+            }
+            if isAlt, !down, altTab {
+                altTab = false
+                modifier(55, .maskCommand, false)
+                return
+            }
+            if !isCtrl && !isAlt && !isWin && !isShift {
+                winAlone = false
+                if let (code, mods) = shortcut(vk) {
+                    remapped(code, mods.union(flags.intersection(.maskShift)), down: down)
+                    return
+                }
+            }
+        }
+
         guard let code = InputInjector.map[vk] else { return }
         var mac = code
         if ctrlIsCommand {
             if vk == 0x11 || vk == 0xA2 { mac = 55 }       // Ctrl  -> Command
             else if vk == 0xA3 { mac = 54 }                 // RCtrl -> right Command
-            else if vk == 0x5B || vk == 0x5C { mac = 59 }   // Win   -> Control
+            else if isWin { mac = 59 }                      // Win   -> Control
         }
         let mod: CGEventFlags?
         switch mac {
@@ -94,10 +191,17 @@ final class InputInjector {
         default: mod = nil
         }
         if let m = mod { if down { flags.insert(m) } else { flags.remove(m) } }
-        if let e = CGEvent(keyboardEventSource: nil, virtualKey: mac, keyDown: down) {
-            e.flags = flags
-            e.post(tap: .cghidEventTap)
-        }
+        post(mac, down)
+
+        // The Windows key pressed and let go by itself opens Spotlight, the Mac's Start-menu search.
+        if ctrlIsCommand, isWin {
+            if down { winAlone = true }
+            else if winAlone {
+                winAlone = false
+                remapped(49, .maskCommand, down: true)
+                remapped(49, .maskCommand, down: false)
+            }
+        } else if ctrlIsCommand, down, mod == nil { winAlone = false }
     }
 
     /// Windows virtual-key code -> macOS virtual key code (ANSI layout).
