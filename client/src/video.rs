@@ -157,7 +157,8 @@ impl Renderer {
             self.vctx.VideoProcessorSetStreamColorSpace(&vp, 0, &input);
             self.vctx.VideoProcessorSetOutputColorSpace(&vp, &output);
             self.vctx.VideoProcessorSetStreamFrameFormat(&vp, 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
-            let how = sharper_scaling(&self.vctx, &en, &vp, vw, vh, bw, bh);
+            // Sharpening is off: it gave text hard, haloed edges. Plain smooth stretching instead.
+            let how = if SHARPEN { sharper_scaling(&self.vctx, &en, &vp, vw, vh, bw, bh) } else { format!("{vw}x{vh} stretched to {bw}x{bh}, smooth (no sharpening)") };
             if *shared.scaler.lock().unwrap() != how {
                 log(&format!("scaling: {how}"));
                 *shared.scaler.lock().unwrap() = how;
@@ -306,6 +307,8 @@ unsafe fn decoder_installed(subtype: windows::core::GUID) -> bool {
     }
     count > 0
 }
+
+const SHARPEN: bool = false;
 
 /// Makes a picture smaller than the window look sharper when it is stretched to fit. Uses the
 /// graphics card's own video upscaling where the driver offers it (NVIDIA RTX Video Super
