@@ -17,6 +17,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     private(set) var pxPerPoint: CGFloat = 1
     private var config: SCStreamConfiguration?
     private var nativeW = 0, nativeH = 0, pointsW = 1
+    private var lastStatus = -1
 
     private static func fit(_ w: Int, _ h: Int, _ maxWidth: Int) -> (Int, Int) {
         let (fw, fh) = w > maxWidth ? (maxWidth, h * maxWidth / w) : (w, h)
@@ -82,13 +83,22 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen, sb.isValid,
               let arr = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
-              let raw = arr.first?[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
+              let raw = arr.first?[.status] as? Int else { return }
+        // Idle (nothing changed) and complete alternate all the time; the other states are worth a line.
+        if raw != lastStatus, raw != SCFrameStatus.idle.rawValue, lastStatus != SCFrameStatus.idle.rawValue || raw != SCFrameStatus.complete.rawValue {
+            let names = [0: "complete", 1: "idle", 2: "blank", 3: "suspended", 4: "started", 5: "stopped"]
+            logLine("capture: frames are now \(names[raw] ?? "state \(raw)")")
+        }
+        lastStatus = raw
+        guard SCFrameStatus(rawValue: raw) == .complete,
               let pb = CMSampleBufferGetImageBuffer(sb) else { return }
         onFrame?(pb, CMSampleBufferGetPresentationTimeStamp(sb))
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         logLine("capture: stopped with error: \(error.localizedDescription)")
+        guard stream === self.stream else { return }
+        self.stream = nil
         onStop?(error)
     }
 }

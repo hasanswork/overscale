@@ -87,6 +87,8 @@ final class Host {
     var frameId: UInt32 = 0
     var needKey = true
     var inflight = 0
+    let power = Power()
+    var lockObservers: [NSObjectProtocol] = []
     /// After a big screen change (a new window, an app switch): until this time, send fewer frames
     /// so each one gets several times the data and the picture clears in a few sharp steps.
     var boostUntil: UInt64 = 0
@@ -133,7 +135,8 @@ final class Host {
 
     func start() async throws {
         capture.onFrame = { [unowned self] pb, pts in self.onFrame(pb, pts) }
-        capture.onStop = { [weak self] e in self?.fail("Screen capture stopped: \(e.localizedDescription)") }
+        capture.onStop = { [weak self] _ in self?.restartCapture(attempt: 1) }
+        watchLock()
         try await capture.start(fps: cfg.fps, maxWidth: cfg.maxWidth)
         input.setDisplay(capture.displayID)
         encoder = try Encoder(width: capture.width, height: capture.height, preferred: cfg.codec ?? .hevc,
@@ -185,6 +188,43 @@ final class Host {
             let a = shape.rgba.startIndex + i * chunk
             w.d.append(shape.rgba[a..<min(a + chunk, shape.rgba.endIndex)])
             udp.send(sealer.seal(w.d), to: c)
+        }
+    }
+
+    /// macOS can end the capture (locking, a display change, the window server restarting). Start
+    /// it again rather than stop sharing; give up only after two minutes of failed tries.
+    func restartCapture(attempt: Int) {
+        lock.lock(); let on = running; lock.unlock()
+        guard on else { return }
+        let size = capture.width
+        Task { [weak self] in
+            guard let self else { return }
+            try? await Task.sleep(nanoseconds: attempt == 1 ? 300_000_000 : 2_000_000_000)
+            do {
+                try await self.capture.start(fps: self.cfg.fps, maxWidth: size)
+                self.input.setDisplay(self.capture.displayID)
+                self.askKey()
+                logLine("capture: running again (try \(attempt))")
+            } catch {
+                logLine("capture: restart try \(attempt) failed: \(error.localizedDescription)")
+                if attempt >= 60 { self.fail("Screen capture stopped and could not be started again: \(error.localizedDescription)") }
+                else { self.restartCapture(attempt: attempt + 1) }
+            }
+        }
+    }
+
+    func askKey() { lock.lock(); needKey = true; lock.unlock() }
+
+    /// Notes locking and unlocking in the log, and sends a whole fresh picture after each.
+    func watchLock() {
+        let dc = DistributedNotificationCenter.default()
+        for (name, text) in [("com.apple.screenIsLocked", "the Mac was locked"), ("com.apple.screenIsUnlocked", "the Mac was unlocked")] {
+            lockObservers.append(dc.addObserver(forName: Notification.Name(name), object: nil, queue: nil) { [weak self] _ in
+                logLine("lock: \(text)")
+                guard let self else { return }
+                self.power.poke()
+                self.lock.lock(); self.needKey = true; self.lock.unlock()
+            })
         }
     }
 
@@ -468,6 +508,7 @@ final class Host {
             let nx = r.u16(), ny = r.u16()
             let n = Int(r.u8())
             guard r.ok else { return }
+            power.poke()        // wakes a sleeping screen
             if nx != 0xFFFF || ny != 0xFFFF { input.move(nx: nx, ny: ny) }
             for _ in 0..<n {
                 let seq = r.u32(), kind = r.u8()
@@ -573,6 +614,8 @@ final class Host {
         let who = client.map { addrString($0) } ?? ""
         let tb = targetBps, tf = targetFps
         lock.unlock()
+        power.keepAwake(connected)
+        if connected && CGDisplayIsAsleep(capture.displayID) != 0 { power.poke() }
         onReport?(s, connected, who)
         if connected || cfg.bench > 0 {
             var line = String(format: "cap %.0ffps lat %.1f/%.1fms | enc %.0ffps %.1f/%.1fms %.1fMbps (target %.1f @%d) | drop %d skip %d fail %d key %d",

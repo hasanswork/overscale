@@ -97,5 +97,30 @@ func logLine(_ s: String) {
     let f = DateFormatter()
     f.locale = Locale(identifier: "en_US_POSIX")
     f.dateFormat = "HH:mm:ss.SSS"
-    print("[\(f.string(from: Date()))] \(s)")
+    let line = "[\(f.string(from: Date()))] \(s)"
+    print(line)
+    LogFile.write(line)
+}
+
+/// The app also keeps its log in ~/Library/Logs/Overscale/host.log (started afresh each launch and
+/// whenever it passes 5 MB), so a problem can be looked up afterwards. The command-line tool does not.
+enum LogFile {
+    private static let lock = NSLock()
+    private static var written = 0
+    private static let handle: FileHandle? = {
+        guard Bundle.main.bundleIdentifier != nil else { return nil }
+        let dir = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Logs/Overscale")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("host.log")
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        return try? FileHandle(forWritingTo: url)
+    }()
+    static func write(_ line: String) {
+        lock.lock(); defer { lock.unlock() }
+        guard let h = handle else { return }
+        if written > 5_000_000 { h.truncateFile(atOffset: 0); h.seek(toFileOffset: 0); written = 0 }
+        let d = Data((line + "\n").utf8)
+        h.write(d)
+        written += d.count
+    }
 }
