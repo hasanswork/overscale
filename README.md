@@ -76,6 +76,7 @@ Both computers must be able to reach each other: on the same network, or both si
 
 - `host/` — macOS host, Swift package (`rdhost`). Builds with the Command Line Tools, no Xcode needed.
 - `client/` — Windows controller, Rust (`rdclient.exe`). Cross-compiled on this Mac with `cargo xwin`.
+- `docs/` — screenshots and [decisions](docs/DECISIONS.md). [CHANGELOG.md](CHANGELOG.md) lists the releases.
 - `dist/` (not in git) — built apps: `Overscale Host.app`, `Overscale_Host.dmg`, `Overscale_Setup.exe`, `rdhost` (command-line host and test tools).
 - Mac app and .dmg: `host/build_app.sh`. Windows setup .exe: `client/build_release.sh`. Windows launcher page: `client/src/launcher.html`.
 
@@ -160,15 +161,15 @@ Every datagram: `nonce(12) | ciphertext | tag(16)`. Keys: HKDF-SHA256 of the pas
 
 | Type | Direction | Fields after the type byte |
 |---|---|---|
-| 1 hello | C→H | version u16, client nonce u64 |
+| 1 hello | C→H | version u16, client nonce u64, then optional: capabilities u8 (bit 0 H.264, bit 1 HEVC hardware decode), picture size u8 (1, 2 or 3) |
 | 2 helloAck | H→C | version u16, client nonce u64, token u64, width u16, height u16, fps u8, codec u8 (0 H.264, 1 HEVC) |
 | 3 video | H→C | frame id u32, fragment u16, fragment count u16, flags u8 (1 = keyframe), display time µs u64, handover offset µs i32, encode µs u32, Annex-B bytes |
 | 4 input | C→H | token u64, x u16, y u16 (0–65535 of the screen, 0xFFFF both = no move), count u8, then per event: seq u32, kind u8 (1 button, 2 key, 3 wheel), a i32, b i32 |
-| 5 ping | C→H | token u64, controller time µs u64 |
+| 5 ping | C→H | token u64, controller time µs u64, then optional: frame-rate limit u8, picture size u8 |
 | 6 pong | H→C | controller time u64, host time u64 |
 | 7 feedback | C→H | token u64, last frame u32, received u16, lost u16, flags u8 (1 = need keyframe), decoder queue u8, rtt µs u32, decode µs u32, render µs u32, end-to-end µs u32, kbps u32, fps×10 u16 |
 | 8 bye | C→H | token u64 |
-| TCP, same port | both | file transfer: 16 random bytes each way, then frames `u32 length, ciphertext, tag`; first byte 1 begin (u64 size, name), 2 data, 3 end, 4 abort, 5 hello |
+| TCP, same port | both | file transfer: 16 random bytes each way, then frames `u32 length, ciphertext, tag`; first byte 1 begin (u64 size, name), 2 data, 3 end, 4 abort, 5 hello, 6 clipboard text (UTF-8), 7 copied files or picture follow (u8: 1 files, 2 picture), 8 end of those |
 | 9 cursor | H→C | picture id u32, fragment u16, fragment count u16, bitmap w u16, h u16, hot spot x u16, y u16, on-screen w u16, h u16 (video pixels), RGBA bytes |
 
 Button and key events are repeated in later input packets; the host applies each sequence number once.
@@ -178,6 +179,11 @@ Button and key events are repeated in later input packets; the host applies each
 - One controller at a time, main display only, IPv4, direct connection only (no relay or NAT traversal yet).
 - The password is the only secret. Use a long random one; the host prints one if none is given.
 - No audio. Pictures and files copied on the Mac cannot be pasted on the PC yet (text can).
+
+## More
+
+- [CHANGELOG.md](CHANGELOG.md): what changed in each release.
+- [docs/DECISIONS.md](docs/DECISIONS.md): why things are the way they are, measurements, what was tried and dropped, open items, and where the logs are.
 
 ## License
 
