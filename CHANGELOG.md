@@ -2,11 +2,12 @@
 
 Dates are UTC. Each version is a [release](https://github.com/hasanswork/overscale/releases) with `Overscale_Setup.exe` and `Overscale_Host.dmg`. Update both apps together.
 
-## Not released yet
+## 1.3.1 (2026-12-18)
 
-- README with screenshots, download and quick start; MIT license.
-- The version label in both apps reads 1.3 (the 1.3.0 files still show 1.0).
+- The version label in both apps is correct (1.3; it read 1.0 before).
+- Repository: README with screenshots, download and quick start; MIT license; this changelog and `docs/DECISIONS.md`.
 - `OVERSCALE_DEMO=waiting|live` shows the Mac window with made-up values and nothing running, for screenshots.
+- No change to how the apps work.
 
 ## 1.3.0 (2026-12-18)
 
