@@ -157,6 +157,11 @@ impl Renderer {
             self.vctx.VideoProcessorSetStreamColorSpace(&vp, 0, &input);
             self.vctx.VideoProcessorSetOutputColorSpace(&vp, &output);
             self.vctx.VideoProcessorSetStreamFrameFormat(&vp, 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
+            let how = sharper_scaling(&self.vctx, &en, &vp, vw, vh, bw, bh);
+            if *shared.scaler.lock().unwrap() != how {
+                log(&format!("scaling: {how}"));
+                *shared.scaler.lock().unwrap() = how;
+            }
             self.vp = Some((en, vp, key));
             self.out_view = None;
             self.in_views.clear();
@@ -300,6 +305,64 @@ unsafe fn decoder_installed(subtype: windows::core::GUID) -> bool {
         CoTaskMemFree(Some(list as *const c_void));
     }
     count > 0
+}
+
+/// Makes a picture smaller than the window look sharper when it is stretched to fit. Uses the
+/// graphics card's own video upscaling where the driver offers it (NVIDIA RTX Video Super
+/// Resolution, Intel Video Super Resolution), and its edge sharpening otherwise. Each step is
+/// a request the driver may refuse; a refusal changes nothing. Returns what is in use, for the log.
+unsafe fn sharper_scaling(
+    vctx: &ID3D11VideoContext,
+    en: &ID3D11VideoProcessorEnumerator,
+    vp: &ID3D11VideoProcessor,
+    vw: u32,
+    vh: u32,
+    bw: u32,
+    bh: u32,
+) -> String {
+    if bw <= vw && bh <= vh {
+        return "picture shown at its own size or smaller, no upscaling".into();
+    }
+    let mut used = Vec::new();
+    // NVIDIA RTX Video Super Resolution (the interface mpv and Chromium use): version 1, method 2 = super resolution.
+    const NVIDIA: windows::core::GUID = windows::core::GUID::from_u128(0xd43ce1b3_1f4b_48ac_baee_c3c25375e6f7);
+    let nv: [u32; 3] = [1, 2, 1];
+    if vctx.VideoProcessorSetStreamExtension(vp, 0, &NVIDIA, 12, nv.as_ptr() as *const c_void) >= 0 {
+        used.push("NVIDIA super resolution requested");
+    }
+    // Intel Video Super Resolution: version 3, pre-processing mode, scaling = super resolution.
+    const INTEL: windows::core::GUID = windows::core::GUID::from_u128(0xedd1d4b9_8659_4cbc_a4d6_9831a2163ac3);
+    #[repr(C)]
+    struct IntelExt {
+        function: u32,
+        param: *const c_void,
+    }
+    let (version, mode, scaling) = (3u32, 1u32, 2u32);
+    let mut intel_ok = true;
+    for (function, value) in [(0x01u32, &version), (0x20, &mode), (0x37, &scaling)] {
+        let e = IntelExt { function, param: value as *const u32 as *const c_void };
+        if vctx.VideoProcessorSetStreamExtension(vp, 0, &INTEL, std::mem::size_of::<IntelExt>() as u32, &e as *const IntelExt as *const c_void) < 0 {
+            intel_ok = false;
+            break;
+        }
+    }
+    if intel_ok {
+        used.push("Intel super resolution requested");
+    }
+    // Edge sharpening, part of the standard video processor, at the middle of the driver's range.
+    let mut caps = D3D11_VIDEO_PROCESSOR_CAPS::default();
+    if en.GetVideoProcessorCaps(&mut caps).is_ok() && caps.FilterCaps & D3D11_VIDEO_PROCESSOR_FILTER_CAPS_EDGE_ENHANCEMENT.0 as u32 != 0 {
+        if let Ok(r) = en.GetVideoProcessorFilterRange(D3D11_VIDEO_PROCESSOR_FILTER_EDGE_ENHANCEMENT) {
+            let level = r.Default + (r.Maximum - r.Default) / 2;
+            vctx.VideoProcessorSetStreamFilter(vp, 0, D3D11_VIDEO_PROCESSOR_FILTER_EDGE_ENHANCEMENT, true, level);
+            used.push("edge sharpening on");
+        }
+    }
+    if used.is_empty() {
+        format!("{vw}x{vh} stretched to {bw}x{bh}, this graphics card offers no sharper scaling")
+    } else {
+        format!("{vw}x{vh} stretched to {bw}x{bh}: {}", used.join(", "))
+    }
 }
 
 impl Decoder {

@@ -325,6 +325,7 @@ fn tx_loop(sock: UdpSocket, sealer: Arc<Sealer>, shared: Arc<Shared>, input: Rec
                  End to end  {e2e:.1} ms avg   {e2emax:.1} ms max   (host display time to Present)\n\
                  This PC     CPU {cpu:.0}%   memory {mem:.0} MB   GPU {gpu}\n\
                  Decoder     {decoder}\n\
+                 Scaling     {scaler}\n\
                  Renderer    {renderer}\n\
                  GPU         {gpuname}",
                 codec = if shared.codec.load(Relaxed) == 1 { "HEVC" } else { "H.264" },
@@ -346,6 +347,7 @@ fn tx_loop(sock: UdpSocket, sealer: Arc<Sealer>, shared: Arc<Shared>, input: Rec
                 cpu = sys.cpu,
                 mem = sys.mem_mb,
                 decoder = shared.decoder.lock().unwrap(),
+                scaler = shared.scaler.lock().unwrap(),
                 renderer = shared.renderer.lock().unwrap(),
                 gpuname = shared.gpu.lock().unwrap(),
             );

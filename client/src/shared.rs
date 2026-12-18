@@ -67,6 +67,8 @@ pub struct Shared {
     pub title: Mutex<String>,
     pub gpu: Mutex<String>,
     pub decoder: Mutex<String>,
+    /// How the picture is stretched to the window (sharper scaling in use or not).
+    pub scaler: Mutex<String>,
     pub renderer: Mutex<String>,
     pub fatal: Mutex<Option<String>>,
     pub main_hwnd: AtomicIsize,
@@ -82,7 +84,7 @@ pub struct Shared {
     pub clip_remote: Mutex<String>,
     /// Frame rate asked of the Mac (0 = no limit).
     pub fps_cap: AtomicU32,
-    /// Picture size asked of the Mac: 1 = 960 × 540, 2 = 1440 × 810, 3 = 1920 × 1080.
+    /// Picture size asked of the Mac: 1 = 1280 × 720, 2 = 1600 × 900, 3 = 1920 × 1080.
     pub quality: AtomicU32,
     /// What this PC can decode, sent to the Mac when connecting. 0 = not known yet; otherwise
     /// 0x80 | bit 0 H.264 | bit 1 HEVC in hardware.

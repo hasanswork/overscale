@@ -350,7 +350,7 @@ final class Host {
             // Optional: what the controller can decode in hardware (bit 1 = HEVC). Older builds send nothing.
             let caps = r.u8()
             let want: Codec = cfg.codec ?? ((r.ok && caps & 2 != 0) ? .hevc : .h264)
-            // Optional: picture size chosen on the PC (1 = 960 wide, 2 = 1440, 3 = 1920). Older builds send nothing.
+            // Optional: picture size chosen on the PC (1 = 1280 wide, 2 = 1600, 3 = 1920). Older builds send nothing.
             let q = Int(r.u8())
             let mode = r.ok && (1...3).contains(q) ? q : 0
             lock.lock()
@@ -471,14 +471,14 @@ final class Host {
         }
     }
 
-    /// Picture widths the PC can choose: 960 × 540, 1440 × 810, 1920 × 1080 (never above the screen's own).
-    static let sizes = [960, 1440, 1920]
+    /// Picture widths the PC can choose: 1280 × 720, 1600 × 900, 1920 × 1080 (never above the screen's own).
+    static let sizes = [1280, 1600, 1920]
 
     /// Data-rate range for a picture size. All start low and climb while the connection keeps
     /// up, so a slow link never begins with a backlog. Call with `lock` held.
     func setQuality(_ mode: Int) {
         quality = mode
-        let ranges = [(200_000, 5_000_000, 800_000), (350_000, 12_000_000, 1_200_000), (500_000, 40_000_000, 1_500_000)]
+        let ranges = [(250_000, 8_000_000, 1_000_000), (350_000, 15_000_000, 1_200_000), (500_000, 40_000_000, 1_500_000)]
         let (lo, hi, start) = ranges[mode - 1]
         (minBps, maxBps) = (lo, hi)
         targetBps = start

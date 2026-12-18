@@ -13,7 +13,7 @@ pub struct Settings {
     pub overlay: bool,
     /// Frame rate asked of the Mac: 60 or 30.
     pub fps: u32,
-    /// Picture size asked of the Mac: 1 = 960 × 540, 2 = 1440 × 810, 3 = 1920 × 1080.
+    /// Picture size asked of the Mac: 1 = 1280 × 720, 2 = 1600 × 900, 3 = 1920 × 1080.
     pub quality: u32,
     /// Saved Macs for one-click connect: (address, password), most recent first.
     pub macs: Vec<(String, String)>,
