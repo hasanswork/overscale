@@ -2,7 +2,7 @@
 
 Dates are UTC. Each version is a [release](https://github.com/hasanswork/overscale/releases) with `Overscale_Setup.exe` and `Overscale_Host.dmg`. Update both apps together.
 
-## Not released yet (will be 1.4.0)
+## 1.4.0 (2026-12-19)
 
 - **No black bars in full screen.** The PC sends its screen size when it connects. A Mac with no monitor attached gives its screen the same shape (1920 wide, for example 1920×1200 for a 16:10 laptop) and goes back to 1920×1080 a minute after the PC leaves. A Mac with a real monitor is left alone. The size buttons on Windows show the real sizes.
 - **Saved Macs show whether they can be reached:** green = ready, amber = the Mac is on but Overscale Host is not started, grey = offline or out of reach. The line under "Not connected" says the same in words.
