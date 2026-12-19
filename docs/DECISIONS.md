@@ -32,12 +32,18 @@ Encode, decode and draw together are 9 ms. The connection decides both the delay
 | Pointer | Drawn by the PC at the local mouse position; the video carries none. | The pointer then moves with no network delay. |
 | Keys | Every key goes to the Mac while its window is in front; F11 and Ctrl+Alt+Shift+D stay local. | Alt+Tab and the Windows key otherwise act on Windows. |
 | Clipboard files and pictures | Sent when the Mac's screen window comes to the front, not at copy time. | Copying a file on the PC for some other purpose must not upload it. |
+| Black bars in full screen | A Mac with no monitor gets a screen in the PC's proportions (CGVirtualDisplay), 1920 wide, removed a minute after the PC leaves. | The alternatives lose something: cropping cuts the picture, stretching distorts it. A Mac with a real monitor is never changed. CGVirtualDisplay is not a public macOS interface, so each step is looked up at run time and a missing piece only keeps the usual shape. |
+| Mac login password on the PC | Optional, saved only when asked, encrypted with Windows DPAPI for that Windows account, sent to the Mac as typed characters inside the encrypted link. Never logged. | Typing a long password on every unlock is the main annoyance of a locked Mac. Anyone who can use that Windows account can unlock the Mac. |
+| Restart and Power off | Sent to loginwindow as the Apple menu does, after a second click on the PC. | No "are you sure" on the Mac, which nobody could answer from a closed session. Power off cannot be undone from the PC. |
+| Reachability of saved Macs | A short TCP connection to the Overscale port every few seconds while not connected. | Tells "off or unreachable" from "on, but Overscale Host not started" without needing the password. |
 | Relay server, NAT traversal | Not built. | Tailscale already provides the route. |
 | Sound from the Mac | Not built. | Not needed for now. |
 | Android controller | Not built. | Would be a new app (video decode, touch as mouse, on-screen keyboard). |
 
 ## Open
 
+- **Lock, Restart, Power off and Unlock from the PC** are built but not yet run for real: macOS reports it will ask once on the Mac before allowing restart and power off, and Unlock depends on the lock screen accepting typed keys (see next item).
+- **Screen shape:** tested with a simulated 1920×1200 PC (Mac switched to 1920×1200 and back, no lost frames); not yet seen on the real laptop.
 - **Lock screen.** The Mac now stays awake while connected and capture restarts if macOS ends it, but it is not yet known whether the lock screen itself is visible and whether a password can be typed into it from the PC. If macOS hides it from a normal app, this needs a system-level helper. To check: lock the Mac while connected, then read `~/Library/Logs/Overscale/host.log` (lines starting `lock:` and `capture:`).
 - **Files and pictures from the real Windows clipboard** have only been tested with a stand-in on the Mac.
 - **Sharp text when the screen is still.** Use idle moments to refine only the parts of the picture that are still soft. The whole-frame version gained too little; a region-based version has not been tried. This is the one change expected to visibly help a slow link.

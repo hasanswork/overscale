@@ -9,6 +9,7 @@ mod files;
 mod gpu;
 mod install;
 mod net;
+mod probe;
 mod proto;
 mod settings;
 mod shared;
@@ -175,6 +176,8 @@ fn main() {
     }
     let mut cfg = settings::load();
     tailscale::start();
+    *probe::HOSTS.lock().unwrap() = cfg.macs.iter().map(|(h, _)| h.clone()).collect();
+    probe::start();
 
     let event_loop = EventLoopBuilder::<String>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -226,6 +229,7 @@ fn main() {
     let mut failed = false;
     let mut last_push = String::new();
     let mut pending: Option<(String, String)> = None; // being tried; saved once it connects
+    let mut current_host = String::new(); // the Mac of this session
 
     event_loop.run(move |event, _, control_flow| {
         let _keep = &tray;
@@ -288,6 +292,38 @@ fn main() {
                     "forget" => {
                         cfg.forget(parts.next().unwrap_or(""));
                         settings::save(&cfg);
+                        *probe::HOSTS.lock().unwrap() = cfg.macs.iter().map(|(h, _)| h.clone()).collect();
+                    }
+                    // Lock, restart or power off the Mac (the launcher asks twice before the last two).
+                    "power" => {
+                        let n = match parts.next() { Some("lock") => 1, Some("restart") => 2, Some("off") => 3, _ => 0 };
+                        if n != 0 && session.as_ref().is_some_and(|s| s.shared.token.load(Relaxed) != 0) {
+                            shared::log(&format!("asked the Mac to {}", ["", "lock", "restart", "power off"][n as usize]));
+                            ui::send_script(vec![(5, n, 0)]);
+                        }
+                    }
+                    // The Mac account's login password, kept for the Unlock button. Never logged.
+                    "savelogin" => {
+                        if !current_host.is_empty() {
+                            cfg.set_login(&current_host, parts.next());
+                            settings::save(&cfg);
+                            last_push.clear();
+                        }
+                    }
+                    "forgetlogin" => {
+                        cfg.set_login(&current_host, None);
+                        settings::save(&cfg);
+                        last_push.clear();
+                    }
+                    // Wakes the Mac's screen, types the saved login password and presses Return.
+                    "unlock" => {
+                        if let (Some(pw), true) = (cfg.login_for(&current_host), session.as_ref().is_some_and(|s| s.shared.token.load(Relaxed) != 0)) {
+                            let mut steps = vec![(5u8, 4, 0), (0, 900, 0)];
+                            steps.extend(pw.chars().map(|c| (4u8, c as i32, 0)));
+                            steps.extend([(0, 150, 0), (2, 0x0D, 1), (2, 0x0D, 0)]);
+                            ui::send_script(steps);
+                            shared::log("typed the saved Mac login");
+                        }
                     }
                     "fullscreen" => ui::fullscreen(),
                     "sendfile" => {
@@ -306,6 +342,7 @@ fn main() {
                         message.clear();
                         match start_session(&host, &password, cfg.overlay, cfg.fps, cfg.quality) {
                             Ok(s) => {
+                                current_host = host.clone();
                                 pending = Some((host, password));
                                 session = Some(s);
                             }
@@ -368,6 +405,7 @@ fn main() {
                         settings::save(&cfg);
                         let saved: Vec<String> = cfg.macs.iter().map(|(h, _)| js_string(h)).collect();
                         let _ = webview.evaluate_script(&format!("setSaved([{}])", saved.join(",")));
+                        *probe::HOSTS.lock().unwrap() = cfg.macs.iter().map(|(h, _)| h.clone()).collect();
                     }
                 }
                 phase = "live";
@@ -392,13 +430,21 @@ fn main() {
             message = text;
             phase = if bad { "failed" } else { "off" };
         }
+        probe::PAUSE.store(session.is_some(), Relaxed);
+        let status: Vec<String> = probe::STATUS.lock().unwrap().iter().flatten().map(|(h, n)| format!("{}:{n}", js_string(h))).collect();
+        let has_login = cfg.login_for(&current_host).is_some();
         let ts = tailscale::STATUS.lock().unwrap().clone().unwrap_or_default();
         let ts_js = if ts.text.is_empty() { "null".to_string() } else { format!("{{text:{},state:'{}'}}", js_string(&ts.text), ts.state) };
         let push = format!(
-            "update({{phase:'{phase}',fps:{:.0},mbps:{:.1},delay:{:.0},w:{w},h:{h},codec:'{codec}',files:{files_ready},ts:{ts_js},message:{}}})",
+            "update({{phase:'{phase}',fps:{:.0},mbps:{:.1},delay:{:.0},w:{w},h:{h},codec:'{codec}',files:{files_ready},ts:{ts_js},login:{has_login},status:{{{}}},message:{}}})",
             live.fps,
             live.mbps,
             live.delay_ms,
+            {
+                let mut s = status;
+                s.sort();
+                s.join(",")
+            },
             js_string(&message)
         );
         if push != last_push {

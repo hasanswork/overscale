@@ -41,6 +41,9 @@ Both computers must be able to reach each other: on the same network, or both si
 - **File transfer** both ways, encrypted like the picture.
 - **Encrypted:** every packet is sealed with ChaCha20-Poly1305, with keys made from the password.
 - **Runs by itself:** both apps can start at login; the Windows app stays in the tray.
+- **Fills your screen:** a Mac without a monitor takes the shape of the PC's screen, so full screen has no black bars.
+- **Mac power and login from the PC:** Lock, Restart, Power off, and one-click Unlock with a saved Mac login password.
+- **Saved Macs show their status:** ready, on but not started, or offline.
 - **F11** for full screen, **Ctrl+Alt+Shift+D** for a diagnostics panel.
 
 ## Requirements
@@ -161,10 +164,10 @@ Every datagram: `nonce(12) | ciphertext | tag(16)`. Keys: HKDF-SHA256 of the pas
 
 | Type | Direction | Fields after the type byte |
 |---|---|---|
-| 1 hello | C→H | version u16, client nonce u64, then optional: capabilities u8 (bit 0 H.264, bit 1 HEVC hardware decode), picture size u8 (1, 2 or 3) |
+| 1 hello | C→H | version u16, client nonce u64, then optional: capabilities u8 (bit 0 H.264, bit 1 HEVC hardware decode), picture size u8 (1, 2 or 3), PC screen width u16, height u16 |
 | 2 helloAck | H→C | version u16, client nonce u64, token u64, width u16, height u16, fps u8, codec u8 (0 H.264, 1 HEVC) |
 | 3 video | H→C | frame id u32, fragment u16, fragment count u16, flags u8 (1 = keyframe), display time µs u64, handover offset µs i32, encode µs u32, Annex-B bytes |
-| 4 input | C→H | token u64, x u16, y u16 (0–65535 of the screen, 0xFFFF both = no move), count u8, then per event: seq u32, kind u8 (1 button, 2 key, 3 wheel), a i32, b i32 |
+| 4 input | C→H | token u64, x u16, y u16 (0–65535 of the screen, 0xFFFF both = no move), count u8, then per event: seq u32, kind u8 (1 button, 2 key, 3 wheel, 4 type the character with code a, 5 system command: a = 1 lock, 2 restart, 3 power off, 4 wake the screen), a i32, b i32 |
 | 5 ping | C→H | token u64, controller time µs u64, then optional: frame-rate limit u8, picture size u8 |
 | 6 pong | H→C | controller time u64, host time u64 |
 | 7 feedback | C→H | token u64, last frame u32, received u16, lost u16, flags u8 (1 = need keyframe), decoder queue u8, rtt µs u32, decode µs u32, render µs u32, end-to-end µs u32, kbps u32, fps×10 u16 |
@@ -183,6 +186,7 @@ Button and key events are repeated in later input packets; the host applies each
 ## More
 
 - [CHANGELOG.md](CHANGELOG.md): what changed in each release.
+- [docs/CHECKLIST.md](docs/CHECKLIST.md): every change from the first build, as a checklist.
 - [docs/DECISIONS.md](docs/DECISIONS.md): why things are the way they are, measurements, what was tried and dropped, open items, and where the logs are.
 
 ## License

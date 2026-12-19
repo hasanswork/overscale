@@ -58,6 +58,16 @@ fn send(m: InputMsg) {
     }
 }
 
+/// The size of this PC's main screen in pixels.
+pub fn screen_size() -> (u16, u16) {
+    unsafe { (GetSystemMetrics(SM_CXSCREEN).clamp(0, 65535) as u16, GetSystemMetrics(SM_CYSCREEN).clamp(0, 65535) as u16) }
+}
+
+/// Power buttons and the Mac login: a list of steps for the Mac (see InputMsg::Script).
+pub fn send_script(steps: Vec<(u8, i32, i32)>) {
+    send(InputMsg::Script(steps));
+}
+
 pub fn message_box(text: &str) {
     unsafe {
         MessageBoxW(None, PCWSTR(wide(text).as_ptr()), w!("Overscale"), MB_OK | MB_ICONERROR);

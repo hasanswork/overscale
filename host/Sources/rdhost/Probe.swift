@@ -96,7 +96,10 @@ final class Probe {
             lock.unlock()
             if tok == 0 {
                 var w = W(); w.u8(Pkt.hello); w.u16(protocolVersion); w.u64(nonce)
-                if quality != 0 { w.u8(3); w.u8(quality) }
+                // RD_SCREEN=1920x1200: pretend to be a PC with that screen (the Mac's screen takes its shape).
+                let scr = (env["RD_SCREEN"] ?? "").split(separator: "x").compactMap { UInt16($0) }
+                if quality != 0 || scr.count == 2 { w.u8(3); w.u8(quality == 0 ? 3 : quality) }
+                if scr.count == 2 { w.u16(scr[0]); w.u16(scr[1]) }
                 udp.send(sealer.seal(w.d), to: server)
                 usleep(100_000)
                 continue

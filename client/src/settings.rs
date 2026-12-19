@@ -17,6 +17,9 @@ pub struct Settings {
     pub quality: u32,
     /// Saved Macs for one-click connect: (address, password), most recent first.
     pub macs: Vec<(String, String)>,
+    /// The Mac account's own login password, for the Unlock button: (address, password).
+    /// Saved only when asked, encrypted like the others.
+    pub logins: Vec<(String, String)>,
 }
 
 impl Settings {
@@ -31,7 +34,17 @@ impl Settings {
         self.host = host.to_string();
         self.password = password.to_string();
     }
+    pub fn login_for(&self, host: &str) -> Option<&str> {
+        self.logins.iter().find(|(h, _)| h == host).map(|(_, p)| p.as_str())
+    }
+    pub fn set_login(&mut self, host: &str, password: Option<&str>) {
+        self.logins.retain(|(h, _)| h != host);
+        if let Some(p) = password.filter(|p| !p.is_empty()) {
+            self.logins.push((host.to_string(), p.to_string()));
+        }
+    }
     pub fn forget(&mut self, host: &str) {
+        self.logins.retain(|(h, _)| h != host);
         self.macs.retain(|(h, _)| h != host);
         if self.host == host {
             self.password.clear();
@@ -95,6 +108,13 @@ pub fn load() -> Settings {
             "fps" => s.fps = if v == "30" { 30 } else { 60 },
             "quality" => s.quality = match v { "2" => 2, "3" => 3, _ => 1 },
             "password" => s.password = unprotect(v).unwrap_or_default(),
+            "login" => {
+                if let Some((host, pass)) = v.split_once('\t') {
+                    if let Some(p) = unprotect(pass) {
+                        s.logins.push((host.to_string(), p));
+                    }
+                }
+            }
             "mac" => {
                 if let Some((host, pass)) = v.split_once('\t') {
                     if let Some(p) = unprotect(pass) {
@@ -116,6 +136,9 @@ pub fn save(s: &Settings) {
     let mut text = format!("host={}\noverlay={}\nfps={}\nquality={}\npassword={}\n", s.host, s.overlay as u8, s.fps, s.quality, protect(&s.password));
     for (host, pass) in &s.macs {
         text.push_str(&format!("mac={host}\t{}\n", protect(pass)));
+    }
+    for (host, pass) in &s.logins {
+        text.push_str(&format!("login={host}\t{}\n", protect(pass)));
     }
     let _ = std::fs::write(dir().join("settings.txt"), text);
 }

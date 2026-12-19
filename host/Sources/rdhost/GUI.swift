@@ -354,7 +354,7 @@ struct HostView: View {
                 Spacer().frame(width: 62)          // room for the macOS window buttons
                 LogoMark(t: t)
                 Text("Overscale").font(.system(size: 16, weight: .heavy))
-                Text("Host 1.3").font(.system(size: 11, weight: .medium)).foregroundStyle(t.muted).padding(.top, 2)
+                Text("Host 1.4").font(.system(size: 11, weight: .medium)).foregroundStyle(t.muted).padding(.top, 2)
                 Spacer()
                 let tsColor = m.tailscale.state == 1 ? t.on : (m.tailscale.state == 2 ? t.wait : t.muted)
                 HStack(spacing: 7) {
@@ -558,6 +558,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var window: NSWindow!
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        if HostModel.demo == nil { logLine("system: restart and power off from the PC: macOS answer \(SystemCommand.automationStatus()) (0 allowed, -1744 will ask once, -1743 refused)") }
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 840, height: 640),
                           styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                           backing: .buffered, defer: false)

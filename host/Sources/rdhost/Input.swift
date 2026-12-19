@@ -95,6 +95,29 @@ final class InputInjector {
         }
     }
 
+    /// Types one character exactly as given (a letter of the Mac login password sent by the
+    /// controller, for example), whatever the Mac's keyboard layout. Never logged.
+    func type(scalar: UInt32) {
+        guard let u = Unicode.Scalar(scalar) else { return }
+        let units = Array(String(Character(u)).utf16)
+        if dryRun != nil { dryRun?(0xFFFF, true, []); return }
+        for down in [true, false] {
+            guard let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else { continue }
+            e.flags = []
+            e.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            e.post(tap: .cghidEventTap)
+        }
+    }
+
+    /// One key with modifiers, pressed and released.
+    func chord(key: CGKeyCode, flags f: CGEventFlags) {
+        for down in [true, false] {
+            guard let e = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down) else { continue }
+            e.flags = f
+            e.post(tap: .cghidEventTap)
+        }
+    }
+
     private func modifier(_ code: CGKeyCode, _ mask: CGEventFlags, _ down: Bool) {
         if down { flags.insert(mask) } else { flags.remove(mask) }
         post(code, down)

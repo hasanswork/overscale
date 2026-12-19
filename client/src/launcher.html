@@ -100,6 +100,19 @@
   .chip .x { width: 28px; height: 100%; color: var(--muted); display: grid; place-items: center; }
   .chip .x:hover { color: var(--error); }
   .chip svg { width: 14px; height: 14px; }
+  .chip .st { width: 8px; height: 8px; border-radius: 999px; flex: none; background: color-mix(in srgb, var(--muted) 45%, transparent); }
+  .chip .st.s2 { background: var(--live); }
+  .chip .st.s1 { background: var(--wait); }
+  .actions, .login { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; }
+  .act { height: 36px; padding: 0 14px; border-radius: 999px; display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600;
+    color: var(--fg); background: color-mix(in srgb, var(--muted) 12%, transparent); transition: background-color .15s, color .15s; white-space: nowrap; }
+  .act:hover { background: color-mix(in srgb, var(--muted) 22%, transparent); }
+  .act svg { width: 15px; height: 15px; }
+  .act.icon { width: 36px; padding: 0; justify-content: center; color: var(--muted); }
+  .act.arm, .act.arm:hover { background: var(--error); color: #fff; }
+  .login input { height: 36px; width: 250px; border-radius: 999px; border: 0; padding: 0 16px; font: inherit; font-size: 14px; font-weight: 600;
+    color: var(--fg); background: color-mix(in srgb, var(--muted) 12%, transparent); user-select: text; }
+  .login input::placeholder { color: color-mix(in srgb, var(--muted) 70%, transparent); font-weight: 500; }
   .toggle:disabled { opacity: .45; cursor: default; }
   .toggle:disabled:hover { color: var(--muted); }
   .tile { border-radius: 16px; padding: 12px; background: color-mix(in srgb, var(--muted) 8%, transparent); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -133,7 +146,7 @@
         <path d="M16 20.5v3M12 24h8" stroke="var(--on-primary)" stroke-width="2" stroke-linecap="round"/>
         <path d="M14.2 10.6v6.6l1.8-1.5 1.3 2.4 1.2-.6-1.3-2.4 2.3-.2z" fill="var(--on-primary)"/>
       </svg>
-      <b>Overscale</b><span>1.3</span>
+      <b>Overscale</b><span>1.4</span>
     </div>
     <div class="bar">
       <div class="ts" id="ts" title="Tailscale lets this PC reach your Mac from anywhere."><i></i><span id="ts-text">Tailscale…</span></div>
@@ -163,6 +176,20 @@
     <div class="power-label" id="power-label">Connect</div>
 
     <div class="meter idle" id="meter" role="img" aria-label="Frame rate"></div>
+
+    <div class="actions hidden" id="actions" aria-label="Mac power and login">
+      <button class="act" id="unlock" title="Types your saved Mac login password on the Mac and presses Return."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/></svg><span>Unlock Mac</span></button>
+      <button class="act icon" id="login-edit" title="Save, change or remove the Mac login password that Unlock types" aria-label="Mac login password"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M16 7l3 3"/></svg></button>
+      <button class="act" id="p-lock" title="Locks the Mac's screen."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span>Lock</span></button>
+      <button class="act" id="p-restart" title="Restarts the Mac. Overscale reconnects by itself if the Mac opens Overscale Host at login."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg><span>Restart</span></button>
+      <button class="act" id="p-off" title="Powers the Mac off. It cannot be switched on again from here."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg><span>Power off</span></button>
+    </div>
+    <div class="login hidden" id="login">
+      <input id="login-pass" type="password" placeholder="Your Mac login password" autocomplete="off" aria-label="Mac login password">
+      <button class="act" id="login-save">Save</button>
+      <button class="act" id="login-remove">Remove saved</button>
+      <button class="act icon" id="login-cancel" title="Cancel" aria-label="Cancel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
   </main>
 
   <footer>
@@ -221,14 +248,30 @@
   };
   const TONE = { off: '', connecting: 'tone-wait', live: 'tone-live', failed: 'tone-bad' };
   let phase = 'off', overlay = false, autostart = false, fps = 60, quality = 1, saved = [];
+  let status = {}, login = false, editing = false, last = { phase: 'off' };
+  // What the check of a saved Mac found: 2 ready, 1 on but Overscale Host not started, 0 no answer.
+  const REACH = {
+    2: ['Online and ready', 'Your Mac is online and ready. Click it below to connect.'],
+    1: ['On, but Overscale Host is not started', 'Your Mac is on, but Overscale Host is not started on it.'],
+    0: ['Offline or out of reach', 'Your Mac is offline or out of reach: it may be off, asleep, or not on Tailscale.'],
+  };
+  function reach() {
+    const h = $('host').value.trim();
+    const host = saved.includes(h) ? h : (h ? '' : saved[0]);
+    return host in status ? REACH[status[host]] : null;
+  }
 
   function render(s) {
+    last = s;
     phase = s.phase;
     const on = phase === 'connecting' || phase === 'live';
     document.body.className = TONE[phase];
     $('state').textContent = TEXT[phase][0];
     $('head').textContent = TEXT[phase][1];
-    $('sub').textContent = s.message || TEXT[phase][2];
+    if (s.status) status = s.status;
+    if ('login' in s) login = !!s.login;
+    const r = phase === 'off' ? reach() : null;
+    $('sub').textContent = s.message || (r ? r[1] : TEXT[phase][2]);
     $('fields').classList.toggle('hidden', on);
     $('saved').classList.toggle('hidden', on || !saved.length);
     $('power').classList.toggle('on', on);
@@ -238,6 +281,12 @@
     $('ic-power').classList.toggle('hidden', phase === 'connecting');
     $('ic-spin').classList.toggle('hidden', phase !== 'connecting');
     const live = phase === 'live';
+    if (!live) editing = false;
+    $('actions').classList.toggle('hidden', !live || editing);
+    $('login').classList.toggle('hidden', !live || !editing);
+    $('login-remove').classList.toggle('hidden', !login);
+    $('unlock').title = login ? 'Types your saved Mac login password on the Mac and presses Return.' : 'Save your Mac login password first, then one click unlocks the Mac.';
+    if (s.status) renderSaved();
     const lit = live ? Math.round(Math.min(s.fps || 0, 60) / 60 * BARS) : 0;
     [...$('meter').children].forEach((b, i) => b.classList.toggle('lit', i < lit));
     $('meter').classList.toggle('idle', !live);
@@ -246,6 +295,10 @@
     $('picture-label').textContent = live && s.codec ? 'Picture · ' + s.codec : 'Picture';
     $('delay').textContent = live && s.delay > 0 ? `${Math.round(s.delay)} ms` : '–';
     $('delay').classList.toggle('has', live && s.delay > 0);
+    // The size buttons show the real picture sizes: the Mac's screen may have taken this PC's shape.
+    for (const [id, w] of [['q-1', 1280], ['q-2', 1600], ['q-3', 1920]]) {
+      $(id).textContent = w + '×' + (live && s.w && s.h ? Math.round(w * s.h / s.w / 2) * 2 : w * 9 / 16);
+    }
     $('full').disabled = !live;
     $('sendfile').disabled = !(live && s.files);
     if (s.ts) { $('ts').className = 'ts ' + s.ts.state; $('ts-text').textContent = s.ts.text; }
@@ -271,7 +324,9 @@
       const chip = document.createElement('div'); chip.className = 'chip';
       const go = document.createElement('button'); go.className = 'go'; go.title = 'Connect to ' + host + ' with the saved password';
       go.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>';
-      go.append(host);
+      const st = document.createElement('i'); st.className = 'st' + (host in status ? ' s' + status[host] : '');
+      go.append(st, host);
+      go.title = (host in status ? REACH[status[host]][0] + '. ' : '') + go.title;
       go.addEventListener('click', () => { $('host').value = host; post('connect\n' + host + '\n'); });
       const x = document.createElement('button'); x.className = 'x'; x.title = 'Forget this Mac and its password'; x.setAttribute('aria-label', 'Forget ' + host);
       x.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>';
@@ -311,6 +366,27 @@
   for (const b of document.querySelectorAll('[data-fps]')) b.addEventListener('click', () => { fps = +b.dataset.fps; renderOverlay(); post('fps\n' + fps); });
   for (const b of document.querySelectorAll('[data-q]')) b.addEventListener('click', () => { quality = +b.dataset.q; renderOverlay(); post('quality\n' + quality); });
   $('host').addEventListener('input', hint);
+  const again = () => render(last);
+  // Restart and Power off ask twice: the first click arms the button for four seconds.
+  function armed(id, cmd) {
+    const b = $(id), label = b.querySelector('span'), text = label.textContent;
+    const calm = () => { b.classList.remove('arm'); label.textContent = text; clearTimeout(b.timer); };
+    b.addEventListener('click', () => {
+      if (b.classList.contains('arm')) { calm(); post('power\n' + cmd); return; }
+      b.classList.add('arm'); label.textContent = 'Click again to ' + text.toLowerCase();
+      b.timer = setTimeout(calm, 4000);
+    });
+  }
+  armed('p-restart', 'restart'); armed('p-off', 'off');
+  $('p-lock').addEventListener('click', () => post('power\nlock'));
+  const edit = (on) => { editing = on; $('login-pass').value = ''; again(); if (on) $('login-pass').focus(); };
+  $('unlock').addEventListener('click', () => { if (login) post('unlock'); else edit(true); });
+  $('login-edit').addEventListener('click', () => edit(true));
+  $('login-cancel').addEventListener('click', () => edit(false));
+  $('login-remove').addEventListener('click', () => { post('forgetlogin'); login = false; edit(false); });
+  const saveLogin = () => { const p = $('login-pass').value; if (!p) { $('login-pass').focus(); return; } post('savelogin\n' + p); login = true; edit(false); };
+  $('login-save').addEventListener('click', saveLogin);
+  $('login-pass').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveLogin(); if (e.key === 'Escape') edit(false); });
   $('full').addEventListener('click', () => post('fullscreen'));
   $('sendfile').addEventListener('click', () => post('sendfile'));
   $('min').addEventListener('click', () => post('min'));
@@ -321,7 +397,7 @@
   post('ready');
 
   // Preview in a normal browser (no app behind it): add #live, #connecting or #failed to the address.
-  if (!window.ipc) { saved = ['100.64.0.10', '192.168.1.20']; renderSaved(); hint(); renderOverlay(); }
+  if (!window.ipc) { saved = ['100.64.0.10', '192.168.1.20']; status = { '100.64.0.10': 2, '192.168.1.20': 0 }; renderSaved(); hint(); renderOverlay(); render({ phase: 'off' }); }
   if (!window.ipc && location.hash) render({ phase: location.hash.slice(1), fps: 58, mbps: 3.2, delay: 14, w: 1920, h: 1080, codec: 'HEVC', files: true, ts: { text: 'Tailscale · direct', state: 'on' } });
 </script>
 </body>

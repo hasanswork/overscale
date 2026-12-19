@@ -19,6 +19,10 @@ pub enum InputMsg {
     Move(u16, u16),
     /// kind 1 button (a = 0 left / 1 right / 2 middle, b = down), 2 key (a = virtual key, b = down), 3 wheel (a = dx, b = dy)
     Event(u8, i32, i32),
+    /// Events sent one after another with a short gap: kind 4 types a character (a = its code),
+    /// kind 5 is a command for the Mac itself (a = 1 lock, 2 restart, 3 power off, 4 wake the screen),
+    /// kind 0 waits a milliseconds. Used for the power buttons and for typing the Mac login.
+    Script(Vec<(u8, i32, i32)>),
 }
 
 struct Partial {
@@ -208,6 +212,8 @@ fn tx_loop(sock: UdpSocket, sealer: Arc<Sealer>, shared: Arc<Shared>, input: Rec
     let mut events: VecDeque<(u32, u8, i32, i32)> = VecDeque::new();
     let mut seq: u32 = 0;
     let mut resend = 0u32;
+    let mut script: VecDeque<(u8, i32, i32)> = VecDeque::new();
+    let mut script_at = 0u64;
     let mut pos: Option<(u16, u16)> = None;
     let mut last_fps10 = 0u16;
     let mut sysmon = SysMon::new();
@@ -231,9 +237,26 @@ fn tx_loop(sock: UdpSocket, sealer: Arc<Sealer>, shared: Arc<Shared>, input: Rec
                     }
                     resend = 3; // sent now and in the next packets; the host applies each seq once
                 }
+                InputMsg::Script(steps) => script.extend(steps),
             }
         }
         let now = now_us();
+        // One scripted step every 16 ms, so each goes out in several packets before the next.
+        if shared.token.load(Relaxed) != 0 && now >= script_at {
+            if let Some((kind, a, b)) = script.pop_front() {
+                if kind == 0 {
+                    script_at = now + a.max(0) as u64 * 1000;
+                } else {
+                    seq += 1;
+                    events.push_back((seq, kind, a, b));
+                    while events.len() > 8 {
+                        events.pop_front();
+                    }
+                    resend = 3;
+                    script_at = now + 16_000;
+                }
+            }
+        }
         let token = shared.token.load(Relaxed);
 
         // The video thread found it cannot decode what the Mac sends: connect again with new abilities.
@@ -250,6 +273,9 @@ fn tx_loop(sock: UdpSocket, sealer: Arc<Sealer>, shared: Arc<Shared>, input: Rec
                 last_hello = now;
                 let mut w = W::default();
                 w.u8(HELLO).u16(VERSION).u64(nonce).u8(caps as u8 & 0x7F).u8(shared.quality.load(Relaxed) as u8);
+                // This PC's screen size: a Mac without a monitor gives its screen the same shape.
+                let (sw, sh) = crate::ui::screen_size();
+                w.u16(sw).u16(sh);
                 send(&w);
             }
             continue;

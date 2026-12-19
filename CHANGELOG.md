@@ -2,6 +2,14 @@
 
 Dates are UTC. Each version is a [release](https://github.com/hasanswork/overscale/releases) with `Overscale_Setup.exe` and `Overscale_Host.dmg`. Update both apps together.
 
+## Not released yet (will be 1.4.0)
+
+- **No black bars in full screen.** The PC sends its screen size when it connects. A Mac with no monitor attached gives its screen the same shape (1920 wide, for example 1920×1200 for a 16:10 laptop) and goes back to 1920×1080 a minute after the PC leaves. A Mac with a real monitor is left alone. The size buttons on Windows show the real sizes.
+- **Saved Macs show whether they can be reached:** green = ready, amber = the Mac is on but Overscale Host is not started, grey = offline or out of reach. The line under "Not connected" says the same in words.
+- **Lock, Restart and Power off buttons** on Windows while connected. Restart and Power off ask for a second click. The first time, macOS asks on the Mac whether Overscale Host may do this.
+- **Unlock Mac:** the Mac's login password can be saved on the PC (encrypted with Windows DPAPI, like the connection password). One click wakes the Mac's screen, types the password and presses Return.
+- The version label reads 1.4.
+
 ## 1.3.1 (2026-12-18)
 
 - The version label in both apps is correct (1.3; it read 1.0 before).

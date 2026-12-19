@@ -12,6 +12,7 @@ struct Config {
     var minMbps = 0.3
     var maxMbps = 30.0
     /// nil = automatic: HEVC when the controller can decode it in hardware, else H.264.
+    var fitScreen = true   // a Mac without a monitor takes the shape of the PC's screen
     var codec: Codec? = nil
     var password = ""
     var bench = 0            // seconds; capture+encode with no controller, then print a summary
@@ -39,6 +40,7 @@ func parseArgs() -> Config {
         case "--bench": c.bench = Int(val()) ?? 10
         case "--max-width": c.maxWidth = Int(val()) ?? c.maxWidth
         case "--keep-ctrl": c.ctrlIsCommand = false
+        case "--no-fit-screen": c.fitScreen = false
         case "--json": c.jsonOut = val()
         case "--probe": c.probe = val()
         case "--pattern": c.pattern = Int(val()) ?? 10
@@ -88,6 +90,9 @@ final class Host {
     var needKey = true
     var inflight = 0
     let power = Power()
+    let screen = VirtualScreen()
+    var reshaping = false           // the Mac's screen is changing shape: no controller is answered meanwhile
+    var idleSince: UInt64 = 0
     var lockObservers: [NSObjectProtocol] = []
     /// After a big screen change (a new window, an app switch): until this time, send fewer frames
     /// so each one gets several times the data and the picture clears in a few sharp steps.
@@ -194,7 +199,7 @@ final class Host {
     /// macOS can end the capture (locking, a display change, the window server restarting). Start
     /// it again rather than stop sharing; give up only after two minutes of failed tries.
     func restartCapture(attempt: Int) {
-        lock.lock(); let on = running; lock.unlock()
+        lock.lock(); let on = running && !reshaping; lock.unlock()
         guard on else { return }
         let size = capture.width
         Task { [weak self] in
@@ -203,6 +208,7 @@ final class Host {
             do {
                 try await self.capture.start(fps: self.cfg.fps, maxWidth: size)
                 self.input.setDisplay(self.capture.displayID)
+                self.matchEncoder()
                 self.askKey()
                 logLine("capture: running again (try \(attempt))")
             } catch {
@@ -214,6 +220,55 @@ final class Host {
     }
 
     func askKey() { lock.lock(); needKey = true; lock.unlock() }
+
+    /// After the screen changed size: an encoder for the new size.
+    func matchEncoder() {
+        lock.lock()
+        let current: Encoder? = encoder
+        let bps = targetBps
+        lock.unlock()
+        guard let current, !current.matches(width: capture.width, height: capture.height),
+              let fresh = try? Encoder(width: capture.width, height: capture.height, preferred: current.backend.codec, fps: cfg.fps, bitrate: bps) else { return }
+        lock.lock()
+        encoder = fresh
+        needKey = true
+        lock.unlock()
+        current.close()
+    }
+
+    /// Gives the Mac's screen the shape of the PC's screen (or its usual shape, `to` nil), then
+    /// captures that screen. Controllers are not answered until it is done; they keep asking.
+    func reshape(to target: (w: Int, h: Int)?) {
+        Task { [weak self] in
+            guard let self else { return }
+            let want = target ?? (1920, 1080)
+            await MainActor.run {
+                if let t = target { self.screen.make(width: t.w, height: t.h) } else { self.screen.remove() }
+            }
+            // macOS takes a moment to switch screens.
+            for _ in 0..<30 {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                let now = VirtualScreen.mainSize()
+                if target == nil ? self.screen.size == nil && now.h != 0 && CGDisplayVendorNumber(CGMainDisplayID()) != VirtualScreen.vendor
+                                 : now.w == want.w && now.h == want.h { break }
+            }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            self.capture.halt()
+            for attempt in 1...5 {
+                do {
+                    try await self.capture.start(fps: self.cfg.fps, maxWidth: self.cfg.maxWidth)
+                    break
+                } catch {
+                    logLine("capture: start on the new screen, try \(attempt): \(error.localizedDescription)")
+                    try? await Task.sleep(nanoseconds: 700_000_000)
+                }
+            }
+            self.input.setDisplay(self.capture.displayID)
+            self.matchEncoder()
+            self.endReshape()
+        }
+    }
+    func endReshape() { lock.lock(); reshaping = false; needKey = true; lock.unlock() }
 
     /// Notes locking and unlocking in the log, and sends a whole fresh picture after each.
     func watchLock() {
@@ -243,6 +298,7 @@ final class Host {
         lastBuffer = nil
         lock.unlock()
         timers.forEach { $0.cancel() }
+        DispatchQueue.main.async { [screen] in screen.remove() }
         timers.removeAll()
         cursorTimer?.cancel()
         cursorTimer = nil
@@ -413,7 +469,22 @@ final class Host {
             // Optional: picture size chosen on the PC (1 = 1280 wide, 2 = 1600, 3 = 1920). Older builds send nothing.
             let q = Int(r.u8())
             let mode = r.ok && (1...3).contains(q) ? q : 0
+            // Optional: the PC's screen size. On a Mac without a monitor, its screen takes that shape,
+            // so the picture fills the PC's screen. Older builds send nothing.
+            let pcW = Int(r.u16()), pcH = Int(r.u16())
             lock.lock()
+            if reshaping { lock.unlock(); return }
+            if r.ok, cfg.fitScreen, client == nil || nonce != clientNonce, VirtualScreen.allowed() {
+                let target = VirtualScreen.target(pcWidth: pcW, pcHeight: pcH)
+                let have = screen.size
+                if target?.w != have?.w || target?.h != have?.h {
+                    reshaping = true
+                    lock.unlock()
+                    logLine("screen: the PC's screen is \(pcW)x\(pcH)")
+                    reshape(to: target)
+                    return
+                }
+            }
             let isNew = client == nil || nonce != clientNonce
             if isNew {
                 clientNonce = nonce
@@ -521,6 +592,8 @@ final class Host {
                 case 1: input.button(a, down: b != 0)
                 case 2: input.key(vk: a, down: b != 0)
                 case 3: input.scroll(dx: a, dy: b)
+                case 4: input.type(scalar: UInt32(bitPattern: a))
+                case 5: SystemCommand(rawValue: a)?.run(input: input, power: power)
                 default: break
                 }
             }
@@ -615,6 +688,14 @@ final class Host {
         let tb = targetBps, tf = targetFps
         lock.unlock()
         power.keepAwake(connected)
+        // Nobody connected for a minute: the Mac gets its usual screen back.
+        let t = nowMicros()
+        if connected { idleSince = 0 } else if idleSince == 0 { idleSince = t }
+        lock.lock()
+        let restore = !connected && !reshaping && screen.size != nil && t - idleSince > 60_000_000
+        if restore { reshaping = true }
+        lock.unlock()
+        if restore { reshape(to: nil) }
         if connected && CGDisplayIsAsleep(capture.displayID) != 0 { power.poke() }
         onReport?(s, connected, who)
         if connected || cfg.bench > 0 {

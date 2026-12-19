@@ -120,6 +120,8 @@ final class Encoder {
         }
     }
 
+    func matches(width w: Int, height h: Int) -> Bool { Int(width) == w && Int(height) == h }
+
     /// Ends this encoder. Frames already handed to it still finish.
     func close() {
         if let s = session { VTCompressionSessionInvalidate(s); session = nil }

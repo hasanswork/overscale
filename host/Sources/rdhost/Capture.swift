@@ -72,6 +72,13 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
         logLine("capture: ScreenCaptureKit display \(display.displayID), \(width)x\(height), up to \(fps) fps, NV12")
     }
 
+    /// Ends the current stream without telling anyone, to start again on another screen.
+    func halt() {
+        guard let s = stream else { return }
+        stream = nil
+        s.stopCapture { _ in }
+    }
+
     func stop() {
         guard let s = stream else { return }
         stream = nil
